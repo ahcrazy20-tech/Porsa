@@ -7,6 +7,10 @@
     python -m porsa.cli status               # what is in the database
     python -m porsa.cli analyze              # indicators + score for all stocks
     python -m porsa.cli backtest             # test the score on past data (phase 3)
+    python -m porsa.cli benchmarks           # download EGX30 / USDEGP history (phase 3b)
+    python -m porsa.cli research --stage dev       # phase 3b experiments on 2015-2021
+    python -m porsa.cli research --stage holdout   # frozen finalists on 2022+ (run rarely!)
+    python -m porsa.cli research --stage validate  # round 4 checks of the final strategy
 
 Add --symbols COMI ETEL to work on a few stocks only (good for testing).
 """
@@ -154,6 +158,52 @@ def _backtest(conn, symbols) -> None:
     print("Note: only stocks listed today are tested (delisted ones missing) -> results are flattered.")
 
 
+def _research(conn, stage: str) -> None:
+    import warnings
+
+    import pandas as pd
+
+    from .research import experiments, runner
+    warnings.filterwarnings("ignore")
+    pd.set_option("display.width", 250)
+    data = runner.load(conn)
+    if stage == "dev":
+        print(f"=== Phase 3b: {len(experiments.EXPERIMENTS)} experiments on data before "
+              f"{config.OOS_START} ===")
+        runner.run_dev(data)
+        print("\nFull table: reports/research/dev_latest.csv (every run is logged in dev_log.csv)")
+        return
+    if stage == "validate":
+        r = runner.run_validation(data)
+        cols = ["stage", "all_trades", "all_avg_ret", "cagr", "max_dd", "sharpe_rf", "egx30_cagr",
+                "excess_vs_egx30", "years_beat_egx30", "cagr_usd", "egx30_cagr_usd", "exposure"]
+        print(f"=== Final strategy {runner.FINAL_ID}: F5 rules + idle money in a money market fund ===")
+        print(pd.DataFrame(r["rows"])[cols].round(2).to_string(index=False))
+        for k, v in r["summary"].items():
+            print(f"\n--- {k} ---")
+            for m, val in v.items():
+                print(f"{m}: {val:.3f}")
+        print("\n--- walk-forward: each year picks the best of the grid over the previous 3 years ---")
+        print(r["wf_picks"].round(2).to_string(index=False))
+        print(r["wf_years"].round(1).to_string())
+        print("\nFiles: reports/research/final_*.csv, validation_summary.csv, walk_forward_*.csv")
+        return
+    print(f"=== Phase 3b HOLDOUT ({config.OOS_START} ->): finalists {experiments.FINALISTS} ===")
+    print(f"Variants tried on the development period before choosing: {len(experiments.EXPERIMENTS)}")
+    out = runner.run_holdout(data)
+    cols = ["id", "stage", "all_trades", "all_avg_ret", "all_avg_ex_top10", "all_win_rate", "cagr",
+            "max_dd", "egx30_cagr", "ew_cagr", "excess_vs_egx30", "years_beat_egx30",
+            "cagr_usd", "egx30_cagr_usd", "exposure"]
+    print(out[cols].round(2).to_string(index=False))
+    y = pd.read_csv(runner.OUT_DIR / "finalists_yearly.csv")
+    print("\n--- holdout years (% return) ---")
+    print(y[y["stage"] == "holdout"].round(1).to_string(index=False))
+    print("\n--- luck: same rules, random choice among same-day signals ---")
+    runner.slot_luck(data)
+    print("\nFiles: reports/research/finalists.csv, finalists_yearly.csv, slot_luck.csv, "
+          "holdout_log.csv (one row per holdout run: keep it short!)")
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
@@ -164,7 +214,10 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
-    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest"])
+    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest",
+                                            "benchmarks", "research"])
+    parser.add_argument("--stage", choices=["dev", "holdout", "validate"], default="dev",
+                        help="research: development period or holdout")
     parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
     parser.add_argument("--symbols", nargs="+", help="only these tickers, e.g. COMI ETEL")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -195,11 +248,21 @@ def _main(argv: list[str] | None = None) -> int:
         _backtest(conn, symbols)
         return 0
 
+    if args.command == "research":
+        _research(conn, args.stage)
+        return 0
+
     if args.command == "check":
         _print_issues(quality.run_checks(conn, pipeline.cairo_now().date(), symbols))
         return 0
 
     provider = get_provider()
+
+    if args.command == "benchmarks":
+        print("=== Benchmarks ===")
+        for name, msg in pipeline.fetch_benchmarks(conn, provider).items():
+            print(f"{name}: {msg}")
+        return 0
 
     if args.command == "symbols" or (not symbols and not storage.active_symbols(conn)):
         result = pipeline.refresh_symbols(conn, provider)

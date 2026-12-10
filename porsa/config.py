@@ -120,6 +120,36 @@ OOS_START = date(2022, 1, 1)
 # Portfolio simulation: at most this many open trades, equal money each.
 PORTFOLIO_SLOTS = 5
 
+# --- Benchmarks (phase 3b) ---
+# name in our DB -> (ticker, exchange) on the data provider. EGX30 is the main
+# index; USDEGP shows how much of a nominal EGP gain is just the pound falling.
+BENCHMARKS = {
+    "EGX30": ("EGX30", "EGX"),
+    "EGX70EWI": ("EGX70EWI", "EGX"),
+    "EGX100EWI": ("EGX100EWI", "EGX"),
+    "USDEGP": ("USDEGP", "FX_IDC"),
+}
+
+# --- Phase 3b: what idle cash earns ---
+# Central Bank of Egypt overnight DEPOSIT rate, from each change date
+# (approximate history from CBE MPC decisions, typed by hand: check before
+# relying on it; the last value is assumed to hold until it is updated).
+# Egyptian money market funds pay roughly this rate minus fees/tax, so the
+# simulation credits CBE rate - CASH_SPREAD on uninvested cash.
+CBE_DEPOSIT_RATE = [
+    ("2015-01-01", 9.25), ("2015-01-15", 8.75), ("2015-12-17", 9.25),
+    ("2016-03-17", 10.75), ("2016-06-16", 11.75), ("2016-11-03", 14.75),
+    ("2017-05-21", 16.75), ("2017-07-06", 18.75),
+    ("2018-02-15", 17.75), ("2018-03-29", 16.75),
+    ("2019-02-14", 15.75), ("2019-08-22", 14.25), ("2019-09-26", 13.25), ("2019-11-14", 12.25),
+    ("2020-03-16", 9.25), ("2020-09-24", 8.75), ("2020-11-12", 8.25),
+    ("2022-03-21", 9.25), ("2022-05-19", 11.25), ("2022-10-27", 13.25), ("2022-12-22", 16.25),
+    ("2023-03-30", 18.25), ("2023-08-03", 19.25),
+    ("2024-02-01", 21.25), ("2024-03-06", 27.25),
+    ("2025-04-17", 25.00), ("2025-05-22", 24.00), ("2025-08-28", 22.00), ("2025-10-02", 21.00),
+]
+CASH_SPREAD = 3.0      # percentage points below the CBE rate (fund fees, tax, delays)
+
 # Optional TradingView login (read from environment, never hard-code it).
 TV_USERNAME = os.environ.get("TV_USERNAME")
 TV_PASSWORD = os.environ.get("TV_PASSWORD")

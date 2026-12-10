@@ -108,3 +108,20 @@ def run(conn, provider: DataProvider, symbols: list[str] | None = None,
         if i < total:
             time.sleep(config.REQUEST_DELAY)
     return summary
+
+
+def fetch_benchmarks(conn, provider) -> dict[str, str]:
+    """Download the full history of every index / FX rate in config.BENCHMARKS.
+    A failure on one does not stop the others."""
+    result = {}
+    for name, (ticker, exchange) in config.BENCHMARKS.items():
+        try:
+            df = provider.get_daily(ticker, config.FULL_HISTORY_BARS, exchange=exchange)
+            df = df[df["date"] >= config.HISTORY_START]
+            n = storage.save_benchmark(conn, name, df, provider.name)
+            result[name] = f"{n} bars ({df['date'].iloc[0]} -> {df['date'].iloc[-1]})" if n else "empty"
+        except Exception as exc:  # keep going with the others
+            log.warning("benchmark %s failed: %s", name, exc)
+            result[name] = f"ERROR: {exc}"
+        time.sleep(config.REQUEST_DELAY)
+    return result
