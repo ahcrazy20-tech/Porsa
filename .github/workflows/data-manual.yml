@@ -9,7 +9,7 @@ on:
       command:
         description: "What to run"
         type: choice
-        options: [analyze, backtest, backfill, update, check, status, symbols]
+        options: [analyze, backtest, backfill, update, check, status, symbols, benchmarks]
         default: update
       symbols:
         description: "Optional: only these tickers, separated by spaces (e.g. COMI ETEL). Empty = all stocks"
@@ -57,7 +57,7 @@ jobs:
           ARGS=("$COMMAND")
           if [[ -n "$SYMBOLS" ]]; then ARGS+=(--symbols $SYMBOLS); fi
           python -m porsa.cli "${ARGS[@]}" 2>&1 | tee output.txt
-          if [[ "$COMMAND" != "status" && "$COMMAND" != "analyze" && "$COMMAND" != "backtest" ]]; then
+          if [[ "$COMMAND" != "status" && "$COMMAND" != "analyze" && "$COMMAND" != "backtest" && "$COMMAND" != "benchmarks" ]]; then
             echo "" | tee -a output.txt
             python -m porsa.cli status 2>&1 | tee -a output.txt
           fi

@@ -23,9 +23,10 @@ class DataProvider(ABC):
         """Return all listed stocks: columns symbol, name."""
 
     @abstractmethod
-    def get_daily(self, symbol: str, n_bars: int) -> pd.DataFrame:
+    def get_daily(self, symbol: str, n_bars: int, exchange: str | None = None) -> pd.DataFrame:
         """Return the last `n_bars` daily bars, adjusted for splits/bonus shares,
-        oldest first, with PRICE_COLUMNS. Raise ProviderError on failure."""
+        oldest first, with PRICE_COLUMNS. `exchange` overrides the default
+        exchange (used for indexes / FX rates). Raise ProviderError on failure."""
 
 
 def normalize_prices(df: pd.DataFrame) -> pd.DataFrame:

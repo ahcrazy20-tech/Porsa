@@ -120,6 +120,16 @@ OOS_START = date(2022, 1, 1)
 # Portfolio simulation: at most this many open trades, equal money each.
 PORTFOLIO_SLOTS = 5
 
+# --- Benchmarks (phase 3b) ---
+# name in our DB -> (ticker, exchange) on the data provider. EGX30 is the main
+# index; USDEGP shows how much of a nominal EGP gain is just the pound falling.
+BENCHMARKS = {
+    "EGX30": ("EGX30", "EGX"),
+    "EGX70EWI": ("EGX70EWI", "EGX"),
+    "EGX100EWI": ("EGX100EWI", "EGX"),
+    "USDEGP": ("USDEGP", "FX_IDC"),
+}
+
 # Optional TradingView login (read from environment, never hard-code it).
 TV_USERNAME = os.environ.get("TV_USERNAME")
 TV_PASSWORD = os.environ.get("TV_PASSWORD")

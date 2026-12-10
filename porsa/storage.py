@@ -40,6 +40,19 @@ CREATE TABLE IF NOT EXISTS fetch_log (
     message     TEXT
 );
 
+-- Market indexes and FX rates used as benchmarks (EGX30, USD/EGP, ...).
+-- Kept apart from `prices` so they are never analysed as stocks.
+CREATE TABLE IF NOT EXISTS benchmark_prices (
+    symbol  TEXT NOT NULL,      -- e.g. EGX30, USDEGP
+    date    TEXT NOT NULL,
+    open    REAL NOT NULL,
+    high    REAL NOT NULL,
+    low     REAL NOT NULL,
+    close   REAL NOT NULL,
+    source  TEXT NOT NULL,
+    PRIMARY KEY (symbol, date)
+) WITHOUT ROWID;
+
 -- Problems found by the data quality check (rebuilt on every check).
 CREATE TABLE IF NOT EXISTS data_issues (
     symbol      TEXT NOT NULL,
@@ -148,3 +161,25 @@ def replace_issues(conn: sqlite3.Connection, symbols: list[str], issues: list[di
             "INSERT INTO data_issues (symbol, date, issue, detail, detected_at) VALUES (?, ?, ?, ?, ?)",
             [(i["symbol"], i.get("date"), i["issue"], i.get("detail"), now) for i in issues],
         )
+
+
+# ---------- benchmarks (indexes, FX) ----------
+
+def save_benchmark(conn: sqlite3.Connection, symbol: str, df: pd.DataFrame, source: str) -> int:
+    rows = [(symbol, r.date.isoformat(), float(r.open), float(r.high), float(r.low),
+             float(r.close), source) for r in df.itertuples(index=False)]
+    with conn:
+        conn.execute("DELETE FROM benchmark_prices WHERE symbol = ?", (symbol,))
+        conn.executemany(
+            """INSERT OR REPLACE INTO benchmark_prices
+               (symbol, date, open, high, low, close, source) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            rows)
+    return len(rows)
+
+
+def load_benchmark(conn: sqlite3.Connection, symbol: str) -> pd.DataFrame:
+    df = pd.read_sql_query(
+        "SELECT date, open, high, low, close FROM benchmark_prices WHERE symbol = ? ORDER BY date",
+        conn, params=[symbol])
+    df["date"] = pd.to_datetime(df["date"]).dt.date
+    return df

@@ -69,13 +69,13 @@ class TradingViewProvider(DataProvider):
             raise ProviderError("TradingView returned an empty symbol list")
         return pd.DataFrame(records).drop_duplicates("symbol").sort_values("symbol")
 
-    def get_daily(self, symbol: str, n_bars: int) -> pd.DataFrame:
+    def get_daily(self, symbol: str, n_bars: int, exchange: str | None = None) -> pd.DataFrame:
         last_error = None
         for attempt in range(1, config.MAX_RETRIES + 1):
             try:
                 df = self._tv.get_hist(
                     symbol=symbol,
-                    exchange=config.EXCHANGE,
+                    exchange=exchange or config.EXCHANGE,
                     interval=self._interval,
                     n_bars=n_bars,
                 )

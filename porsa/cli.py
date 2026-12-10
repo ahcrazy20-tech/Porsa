@@ -7,6 +7,7 @@
     python -m porsa.cli status               # what is in the database
     python -m porsa.cli analyze              # indicators + score for all stocks
     python -m porsa.cli backtest             # test the score on past data (phase 3)
+    python -m porsa.cli benchmarks           # download EGX30 / USDEGP history (phase 3b)
 
 Add --symbols COMI ETEL to work on a few stocks only (good for testing).
 """
@@ -164,7 +165,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
-    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest"])
+    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest",
+                                            "benchmarks"])
     parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
     parser.add_argument("--symbols", nargs="+", help="only these tickers, e.g. COMI ETEL")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -200,6 +202,12 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
 
     provider = get_provider()
+
+    if args.command == "benchmarks":
+        print("=== Benchmarks ===")
+        for name, msg in pipeline.fetch_benchmarks(conn, provider).items():
+            print(f"{name}: {msg}")
+        return 0
 
     if args.command == "symbols" or (not symbols and not storage.active_symbols(conn)):
         result = pipeline.refresh_symbols(conn, provider)
