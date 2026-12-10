@@ -2,7 +2,7 @@
 
 برنامج بيحلل أسهم البورصة المصرية (EGX) كل يوم بعد الإقفال، وبيطلّع احتمالات للمضاربة القصيرة. ده مش وعد بأرباح.
 
-**المرحلة الحالية: 3.** الـ backtest. (المرحلة 1: البيانات، والمرحلة 2: المؤشرات والـ score، خلصوا.) ملخص حالة المشروع في `PROJECT_STATUS.md`.
+**المرحلة الحالية: 3ب.** تحسين الاستراتيجية. (المراحل 1 و 2 و 3 خلصت.) ملخص حالة المشروع في `PROJECT_STATUS.md`.
 
 ## هيكل الملفات
 
@@ -19,6 +19,7 @@ porsa/
 │   ├── indicators.py          # RSI, MACD, MAs, ATR, volume, support/resistance
 │   ├── scoring.py             # score 0-100, target, stop, R:R, filters
 │   ├── backtest.py            # phase 3: test the score on past data with real costs
+│   ├── research/              # phase 3b: strategy research (panel, strategies, engine, runner)
 │   └── cli.py                 # commands you run
 ├── tests/                     # tests with fake data (no internet)
 ├── reports/
@@ -100,6 +101,9 @@ python -m porsa.cli update
 | `python -m porsa.cli status` | بيعرض اللي متخزن في الداتابيز |
 | `python -m porsa.cli analyze` | بيحسب المؤشرات والـ score لكل الأسهم ويطلّع الترشيحات |
 | `python -m porsa.cli backtest` | بيجرّب الـ score على التاريخ كله بالتكاليف الحقيقية (حوالي دقيقة) |
+| `python -m porsa.cli benchmarks` | بيسحب تاريخ EGX30 و EGX70/100 EWI وسعر الدولار (للمقارنة) |
+| `python -m porsa.cli research --stage dev` | بيشغّل كل تجارب المرحلة 3ب على 2015–2021 بس |
+| `python -m porsa.cli research --stage holdout` | الاستراتيجيات المجمّدة على 2022+ ("الامتحان"، وكل مرة بتتسجل) |
 
 لو عندك حساب TradingView، ممكن تضيف بياناته عشان الحدود تبقى أقل. البيانات دي بتتحط في متغيرات البيئة، **مش جوه الكود**:
 ```powershell
@@ -183,3 +187,11 @@ $env:TV_USERNAME="your_user"; $env:TV_PASSWORD="your_pass"
 - **تعديل الأسهم المجانية في البورصة المصرية مش مضمون على TradingView.** أول سحب كامل طلّع 57 قفزة مشبوهة في أسهم سايلة، عشان كده عملنا فحص `price_jump`. ومنحة صغيرة (زي سهم مجاني لكل 4، يعني نزول 20%) مش هتبان في الفحص ده خالص.
 - **الـ backtest فيه survivorship bias:** بيجرّب على الأسهم المدرجة النهارده بس. الأسهم اللي اتشطبت (وغالبًا كانت بتنزل) مش موجودة، فالنتايج الحقيقية أسوأ من كده.
 - **التاريخ بيبدأ من 2015** (تقدر تغيّره من `HISTORY_START` في `config.py`) عشان الداتابيز تفضل صغيرة كفاية إنها تتحط في git.
+
+## أبحاث الاستراتيجية (المرحلة 3ب)
+
+من الموبايل: Actions ← **Strategy research (manual)** ← Run workflow:
+- `dev`: كل التجارب على 2015–2021. تقدر تشغّله في أي وقت. النتيجة في `reports/research/dev_latest.csv`.
+- `holdout`: الـ 3 استراتيجيات المجمّدة (`FINALISTS` في `porsa/research/experiments.py`) على 2022 لحد النهارده، مع اختبار الحظ. كل مرة بتشغّله بتتسجل في `holdout_log.csv`. **متعدّلش الاستراتيجيات بعد ما تشوف نتيجته**، وإلا الامتحان مش هيبقى ليه لازمة.
+
+شرح النتيجة والقواعد في `PROJECT_STATUS.md`.

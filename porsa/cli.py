@@ -8,6 +8,8 @@
     python -m porsa.cli analyze              # indicators + score for all stocks
     python -m porsa.cli backtest             # test the score on past data (phase 3)
     python -m porsa.cli benchmarks           # download EGX30 / USDEGP history (phase 3b)
+    python -m porsa.cli research --stage dev       # phase 3b experiments on 2015-2021
+    python -m porsa.cli research --stage holdout   # frozen finalists on 2022+ (run rarely!)
 
 Add --symbols COMI ETEL to work on a few stocks only (good for testing).
 """
@@ -155,6 +157,37 @@ def _backtest(conn, symbols) -> None:
     print("Note: only stocks listed today are tested (delisted ones missing) -> results are flattered.")
 
 
+def _research(conn, stage: str) -> None:
+    import warnings
+
+    import pandas as pd
+
+    from .research import experiments, runner
+    warnings.filterwarnings("ignore")
+    pd.set_option("display.width", 250)
+    data = runner.load(conn)
+    if stage == "dev":
+        print(f"=== Phase 3b: {len(experiments.EXPERIMENTS)} experiments on data before "
+              f"{config.OOS_START} ===")
+        runner.run_dev(data)
+        print("\nFull table: reports/research/dev_latest.csv (every run is logged in dev_log.csv)")
+        return
+    print(f"=== Phase 3b HOLDOUT ({config.OOS_START} ->): finalists {experiments.FINALISTS} ===")
+    print(f"Variants tried on the development period before choosing: {len(experiments.EXPERIMENTS)}")
+    out = runner.run_holdout(data)
+    cols = ["id", "stage", "all_trades", "all_avg_ret", "all_avg_ex_top10", "all_win_rate", "cagr",
+            "max_dd", "egx30_cagr", "ew_cagr", "excess_vs_egx30", "years_beat_egx30",
+            "cagr_usd", "egx30_cagr_usd", "exposure"]
+    print(out[cols].round(2).to_string(index=False))
+    y = pd.read_csv(runner.OUT_DIR / "finalists_yearly.csv")
+    print("\n--- holdout years (% return) ---")
+    print(y[y["stage"] == "holdout"].round(1).to_string(index=False))
+    print("\n--- luck: same rules, random choice among same-day signals ---")
+    runner.slot_luck(data)
+    print("\nFiles: reports/research/finalists.csv, finalists_yearly.csv, slot_luck.csv, "
+          "holdout_log.csv (one row per holdout run: keep it short!)")
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
@@ -166,7 +199,9 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
     parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest",
-                                            "benchmarks"])
+                                            "benchmarks", "research"])
+    parser.add_argument("--stage", choices=["dev", "holdout"], default="dev",
+                        help="research: development period or holdout")
     parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
     parser.add_argument("--symbols", nargs="+", help="only these tickers, e.g. COMI ETEL")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -195,6 +230,10 @@ def _main(argv: list[str] | None = None) -> int:
 
     if args.command == "backtest":
         _backtest(conn, symbols)
+        return 0
+
+    if args.command == "research":
+        _research(conn, args.stage)
         return 0
 
     if args.command == "check":

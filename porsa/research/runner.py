@@ -133,11 +133,51 @@ def run_holdout(data: dict) -> pd.DataFrame:
             y.insert(0, "stage", stage)
             y.insert(0, "id", e["id"])
             years.append(y)
-            if stage == "holdout":
+            if stage == "holdout" and not det["trades"].empty:
                 det["trades"].round(3).to_csv(OUT_DIR / f"holdout_trades_{e['id']}.csv", index=False)
                 det["equity"].round(2).to_csv(OUT_DIR / f"holdout_equity_{e['id']}.csv")
     _append(OUT_DIR / "holdout_log.csv", [r for r in rows if r["stage"] == "holdout"])
     out = pd.DataFrame(rows)
     out.round(3).to_csv(OUT_DIR / "finalists.csv", index=False)
     pd.concat(years).round(2).to_csv(OUT_DIR / "finalists_yearly.csv", index=False)
+    return out
+
+
+def slot_luck(data: dict, runs: int = 40, seed: int = 0) -> pd.DataFrame:
+    """How much of a finalist's account result is luck in WHICH signals got a
+    slot? Re-run it many times with a random order among same-day signals
+    and report the spread of CAGR, with 5 and 10 slots. Diagnostic only:
+    nothing here is used to choose settings."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for e in [e for e in experiments.EXPERIMENTS if e["id"] in experiments.FINALISTS]:
+        for stage in ("dev", "holdout"):
+            p, egx30, start = _window(data, stage)
+            params = dict(e["params"])
+            params.pop("regime_src", None)
+            sig = strategies.FAMILIES[e["family"]](p, egx30, **params)
+            if start is not None:
+                sig.entry = sig.entry.mul(pd.Series(sig.entry.index >= start, index=sig.entry.index),
+                                          axis=0).astype(bool)
+            for slots in (5, 10):
+                cagrs = []
+                for _ in range(runs):
+                    sig.priority = pd.DataFrame(rng.random(sig.entry.shape), index=sig.entry.index,
+                                                columns=sig.entry.columns)
+                    res = engine.simulate(p, sig, engine.Rules(**{**e["rules"], "slots": slots}))
+                    eq = res.equity if start is None else \
+                        res.equity[res.equity.index >= start - pd.Timedelta(days=1)]
+                    cagrs.append(report._cagr(eq))
+                c = np.array(cagrs)
+                bench = report._cagr(egx30.reindex(eq.index).ffill().bfill())
+                rows.append({"id": e["id"], "stage": stage, "slots": slots, "runs": runs,
+                             "cagr_median": np.median(c), "cagr_p10": np.percentile(c, 10),
+                             "cagr_p90": np.percentile(c, 90), "egx30_cagr": bench,
+                             "share_beating_egx30": float(np.mean(c > bench) * 100)})
+                print(f"{e['id']} {stage} slots={slots}: CAGR median {np.median(c):+.1f}% "
+                      f"(p10 {np.percentile(c, 10):+.1f}, p90 {np.percentile(c, 90):+.1f}) "
+                      f"vs EGX30 {bench:+.1f}% -> beats it in {np.mean(c > bench) * 100:.0f}% of runs",
+                      flush=True)
+    out = pd.DataFrame(rows)
+    out.round(2).to_csv(OUT_DIR / "slot_luck.csv", index=False)
     return out

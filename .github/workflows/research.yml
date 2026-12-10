@@ -1,0 +1,68 @@
+# Phase 3b strategy research. Actions tab -> "Strategy research (manual)" -> Run workflow.
+#   dev      = all experiments on 2015-2021 (safe to run any time)
+#   holdout  = the frozen finalists on 2022+ (the "exam": every run is logged)
+name: Strategy research (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "dev (2015-2021) or holdout (2022+, finalists only)"
+        type: choice
+        options: [dev, holdout]
+        default: dev
+
+permissions:
+  contents: write   # commit the reports back
+
+concurrency:
+  group: porsa-data
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Run research ${{ inputs.stage }}
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -o pipefail
+          python -m porsa.cli research --stage "$STAGE" 2>&1 | tee output.txt
+
+      - name: Show result on the run page
+        if: always()
+        run: |
+          {
+            echo "## porsa research ${{ inputs.stage }}"
+            echo '```'
+            if [ -f output.txt ]; then tail -n 300 output.txt; else echo "no output"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save reports to the repo
+        if: success()
+        run: |
+          git config user.name "porsa-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add reports/research
+          if git diff --cached --quiet; then
+            echo "No report changes"
+          else
+            git commit -m "research: ${{ inputs.stage }} $(date -u +%Y-%m-%d)"
+            git push
+          fi
