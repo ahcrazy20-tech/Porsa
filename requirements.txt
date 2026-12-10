@@ -1,0 +1,7 @@
+pandas>=2.0
+requests>=2.31
+websocket-client>=1.6
+# Unofficial TradingView client (maintained fork). Installed from GitHub, not PyPI.
+tvdatafeed @ git+https://github.com/rongardF/tvdatafeed.git
+pytest>=8.0
+tzdata>=2024.1  # time zone data (needed on Windows)

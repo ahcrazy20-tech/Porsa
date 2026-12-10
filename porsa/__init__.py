@@ -1,0 +1,1 @@
+"""Porsa - EGX stock analyzer."""
