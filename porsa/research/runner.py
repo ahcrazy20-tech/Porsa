@@ -1,0 +1,143 @@
+"""Run experiments on the development period, or the frozen finalists on
+the holdout. Every run is appended to a log so the number of tries is known."""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+from .. import config
+from . import engine, experiments, panel, report, strategies
+
+OUT_DIR = config.REPORTS_DIR / "research"
+WARMUP_DAYS = 300          # trading days before the holdout start, for indicators only
+
+
+def load(conn) -> dict:
+    p = panel.build(conn, with_score=True)
+    egx30 = panel.benchmark_series(conn, "EGX30", p.dates)
+    if egx30 is None:
+        raise SystemExit("EGX30 is missing: run the `benchmarks` command first.")
+    return {"panel": p, "egx30": egx30, "usdegp": panel.benchmark_series(conn, "USDEGP", p.dates)}
+
+
+def _window(data: dict, stage: str) -> tuple[panel.Panel, pd.Series, pd.Timestamp | None]:
+    p = data["panel"]
+    if stage == "dev":
+        p = p.slice(config.OOS_START)
+        return p, data["egx30"].reindex(p.dates), None
+    start = pd.Timestamp(config.OOS_START)
+    first = max(int(np.searchsorted(p.dates, start)) - WARMUP_DAYS, 0)
+    keep = p.dates >= p.dates[first]
+    cut = lambda df: df.loc[keep]
+    q = panel.Panel(*(cut(getattr(p, f)) for f in
+                      ("open", "high", "low", "close", "close_ff", "volume", "value_med",
+                       "liq_rank", "atr", "no_entry")),
+                    extra={k: cut(v) for k, v in p.extra.items()})
+    return q, data["egx30"].reindex(q.dates), start
+
+
+def _usd_cagr(s: pd.Series, usd: pd.Series | None) -> float:
+    """CAGR after converting EGP to US dollars (removes the pound's fall)."""
+    if usd is None:
+        return np.nan
+    u = usd.reindex(s.index).ffill().bfill()
+    return report._cagr(s / u)
+
+
+def run_one(data: dict, exp: dict, stage: str) -> tuple[dict, dict]:
+    p, egx30, start = _window(data, stage)
+    fam = strategies.FAMILIES[exp["family"]]
+    params = dict(exp["params"])
+    src = params.pop("regime_src", "egx30")
+    mkt = egx30 if src == "egx30" else panel.market_index(p, int(src[2:]))   # e.g. "ew50"
+    sig = fam(p, mkt, **params)
+    stress = exp.get("stress", {})
+    if stress.get("min_price"):                   # leave out penny stocks
+        sig.entry = sig.entry & (p.close >= stress["min_price"])
+    if stress.get("delay"):                       # buy one or more days later
+        sig.entry = sig.entry.shift(stress["delay"], fill_value=False)
+    if start is not None:                         # holdout: trade only from its first day
+        sig.entry = sig.entry.mul(pd.Series(sig.entry.index >= start, index=sig.entry.index),
+                                  axis=0).astype(bool)
+    rules = engine.Rules(**exp["rules"])
+    port = engine.simulate(p, sig, rules)
+    allsig = engine.simulate(p, sig, engine.Rules(**{**exp["rules"], "slots": None}))
+    eq = port.equity if start is None else port.equity[port.equity.index >= start - pd.Timedelta(days=1)]
+    top = exp["params"].get("top", 50)
+    ew = panel.market_index(p, top, 63)
+    ts, tp = report.trade_stats(allsig.trades), report.trade_stats(port.trades)
+    r = allsig.trades["ret_pct"].sort_values(ascending=False) if not allsig.trades.empty else pd.Series(dtype=float)
+    top10_share = r.iloc[:10].sum() / r.sum() if r.sum() > 0 else np.nan
+    es = report.equity_stats(eq, egx30, port.exposure.reindex(eq.index))
+    es_ew = report.equity_stats(eq, ew)
+    row = {"stage": stage, "id": exp["id"], "family": exp["family"],
+           "params": json.dumps(exp["params"]), "exits": exp["exits"], "slots": rules.slots,
+           "rules": rules.label(), "stress": json.dumps(stress) if stress else "",
+           "all_trades": ts.get("trades", 0), "all_avg_ret": ts.get("avg_ret"),
+           "all_win_rate": ts.get("win_rate"), "all_pf": ts.get("profit_factor"),
+           "all_avg_days": ts.get("avg_days"), "all_median": ts.get("median_ret"),
+           "all_avg_ex_top10": r.iloc[10:].mean() if len(r) > 10 else np.nan,
+           "top10_share_of_profit": top10_share,
+           "port_trades": tp.get("trades", 0), "port_avg_ret": tp.get("avg_ret"),
+           "cagr": es["cagr"], "max_dd": es["max_dd"], "sharpe": es["sharpe"],
+           "exposure": es["exposure"],
+           "egx30_cagr": es["bench_cagr"], "excess_vs_egx30": es["excess_cagr"],
+           "years_beat_egx30": es["years_beat"],
+           "ew_cagr": es_ew["bench_cagr"], "excess_vs_ew": es_ew["excess_cagr"],
+           "years_beat_ew": es_ew["years_beat"],
+           "cagr_usd": _usd_cagr(eq, data.get("usdegp")),
+           "egx30_cagr_usd": _usd_cagr(egx30.reindex(eq.index), data.get("usdegp")),
+           "run_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")}
+    detail = {"equity": eq, "trades": port.trades, "all_trades": allsig.trades,
+              "yearly": report.yearly_returns(eq, {"EGX30": egx30, f"EW{top}": ew})}
+    return row, detail
+
+
+def _append(path, rows: list[dict]) -> pd.DataFrame:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    new = pd.DataFrame(rows)
+    if path.exists():
+        new = pd.concat([pd.read_csv(path), new], ignore_index=True)
+    new.round(3).to_csv(path, index=False)
+    return new
+
+
+def run_dev(data: dict, ids: list[str] | None = None) -> pd.DataFrame:
+    exps = [e for e in experiments.EXPERIMENTS if not ids or e["id"] in ids]
+    rows = []
+    for e in exps:
+        row, _ = run_one(data, e, "dev")
+        rows.append(row)
+        print(f"{e['id']:>5} {e['family']:<9} all {row['all_trades']:>5} tr avg {row['all_avg_ret']:+6.2f}% | "
+              f"port CAGR {row['cagr']:+6.1f}% DD {row['max_dd']:6.1f}% vs EGX30 {row['excess_vs_egx30']:+6.1f} "
+              f"vs EW {row['excess_vs_ew']:+6.1f} beat {row['years_beat_egx30']}", flush=True)
+    res = pd.DataFrame(rows)
+    _append(OUT_DIR / "dev_log.csv", rows)
+    res.round(3).to_csv(OUT_DIR / "dev_latest.csv", index=False)
+    return res
+
+
+def run_holdout(data: dict) -> pd.DataFrame:
+    if not experiments.FINALISTS:
+        raise SystemExit("No finalists frozen in experiments.FINALISTS: the holdout stays closed.")
+    exps = [e for e in experiments.EXPERIMENTS if e["id"] in experiments.FINALISTS]
+    rows, years = [], []
+    for e in exps:
+        for stage in ("dev", "holdout"):
+            row, det = run_one(data, e, stage)
+            rows.append(row)
+            y = det["yearly"].reset_index()
+            y.insert(0, "stage", stage)
+            y.insert(0, "id", e["id"])
+            years.append(y)
+            if stage == "holdout":
+                det["trades"].round(3).to_csv(OUT_DIR / f"holdout_trades_{e['id']}.csv", index=False)
+                det["equity"].round(2).to_csv(OUT_DIR / f"holdout_equity_{e['id']}.csv")
+    _append(OUT_DIR / "holdout_log.csv", [r for r in rows if r["stage"] == "holdout"])
+    out = pd.DataFrame(rows)
+    out.round(3).to_csv(OUT_DIR / "finalists.csv", index=False)
+    pd.concat(years).round(2).to_csv(OUT_DIR / "finalists_yearly.csv", index=False)
+    return out
