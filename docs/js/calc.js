@@ -15,6 +15,21 @@ export const DEFAULT_RULES = {
   breakout_days: 55, stop_atr: 2, trail_atr: 4, max_hold_days: 120, slots: 5, max_gap_pct: 5,
 };
 
+/**
+ * Costs from the daily file -> the fractions used here. In the file every *_pct
+ * field is a percent (pct_per_side 0.166 = 0.166%); fixed_egp / fra_min_egp are EGP.
+ */
+export function costsFromFile(c) {
+  if (!c) return { ...DEFAULT_COSTS };
+  const out = { ...DEFAULT_COSTS };
+  if (Number.isFinite(c.pct_per_side)) out.pct_per_side = c.pct_per_side / 100;
+  if (Number.isFinite(c.fra_pct)) out.fra_pct = c.fra_pct / 100;
+  for (const k of ["fixed_egp", "fra_min_egp", "slippage_liquid_pct", "slippage_thin_pct"]) {
+    if (Number.isFinite(c[k])) out[k] = c[k];
+  }
+  return out;
+}
+
 /** Fees for one order (buy or sell) of `value` EGP. */
 export function sideCost(value, costs = DEFAULT_COSTS) {
   if (!(value > 0)) return 0;
@@ -143,7 +158,7 @@ export function addTradingDays(iso, n) {
  */
 export function planPortfolio(capital, signals, held, data) {
   const rules = { ...DEFAULT_RULES, ...(data?.strategy?.rules || {}) };
-  const costs = { ...DEFAULT_COSTS, ...(data?.costs || {}) };
+  const costs = costsFromFile(data?.costs);
   const slot = capital / rules.slots;
   const free = Math.max(rules.slots - held, 0);
   const heldSet = new Set(data?.heldSymbols || []);

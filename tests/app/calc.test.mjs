@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  sideCost, sharesFor, planBuy, planPortfolio, trackPosition, addTradingDays, mmfInterest, DEFAULT_COSTS,
+  sideCost, sharesFor, costsFromFile, planBuy, planPortfolio, trackPosition, addTradingDays, mmfInterest, DEFAULT_COSTS,
 } from "../../docs/js/calc.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -75,4 +75,12 @@ test("addTradingDays skips Friday and Saturday", () => {
 
 test("mmfInterest", () => {
   near(mmfInterest(100000, 18, 365), 18000);
+});
+
+test("costsFromFile reads percents from the daily file", () => {
+  const c = costsFromFile({ pct_per_side: 0.175, fixed_egp: 2, fra_pct: 0.005, fra_min_egp: 1, slippage_liquid_pct: 0.3, slippage_thin_pct: 0.6 });
+  near(c.pct_per_side, DEFAULT_COSTS.pct_per_side, 1e-9);
+  near(c.fra_pct, DEFAULT_COSTS.fra_pct, 1e-12);
+  near(sideCost(20000, c), sideCost(20000));
+  near(planPortfolio(100000, [], 0, { costs: { pct_per_side: 0.175 } }).idle, 100000);
 });

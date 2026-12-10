@@ -15,7 +15,7 @@
 | `strategy.id` | `F5_mmf` |
 | `strategy.rules` | `breakout_days, stop_atr, trail_atr, max_hold_days, slots, max_gap_pct` |
 | `strategy.stats` | backtest: `period, trades, win_rate_pct, avg_ret_pct, median_ret_pct, avg_win_pct, avg_loss_pct, avg_days, cagr_pct, max_dd_pct, egx30_cagr_pct` |
-| `costs` | optional: `pct_per_side, fixed_egp, fra_pct, fra_min_egp, slippage_liquid_pct, slippage_thin_pct` (the app has the same defaults) |
+| `costs` | optional: `pct_per_side` (0.175), `fra_pct` (0.005), `slippage_liquid_pct` (0.3), `slippage_thin_pct` (0.6) are all **percent**; `fixed_egp` (2) and `fra_min_egp` (1) are EGP. The app has the same defaults. |
 | `cash_rate_pct` | yearly rate the money market fund is assumed to pay (CBE rate − spread) |
 | `signals[]` | today's new signals, best first: `symbol, name, signal_date, close, atr, max_entry (close × 1.05), est_stop (close − 2 ATR), ret120_pct, value_med_egp, slippage_pct, rank` |
 | `orders` | optional: `buy[] {symbol, rank, max_entry, est_stop, backup}`, `sell[] {symbol, reason}` for the paper portfolio at the next open |

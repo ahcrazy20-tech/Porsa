@@ -1,8 +1,8 @@
 // Porsa phone app: daily picks, a simulator, and tracking of the user's own trades.
 // Data: docs/data/latest.json, written every trading day by the daily GitHub Actions job.
 import {
-  DEFAULT_COSTS, DEFAULT_RULES, planPortfolio, trackPosition, mmfInterest, tradeScenarios,
-  addTradingDays, sideCost, roundTripCostPct,
+  DEFAULT_RULES, planPortfolio, trackPosition, mmfInterest, tradeScenarios,
+  addTradingDays, sideCost, roundTripCostPct, costsFromFile,
 } from "./calc.js";
 
 const RAW_URL = "https://raw.githubusercontent.com/ahcrazy20-tech/Porsa/main/docs/data/latest.json";
@@ -21,7 +21,7 @@ const load = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) ?? d
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const rules = () => ({ ...DEFAULT_RULES, ...(state.data?.strategy?.rules || {}) });
-const costs = () => ({ ...DEFAULT_COSTS, ...(state.data?.costs || {}) });
+const costs = () => costsFromFile(state.data?.costs);
 const stats = () => state.data?.strategy?.stats || null;
 const signals = () => state.data?.signals || [];
 const quote = (sym) => state.data?.quotes?.[sym];
