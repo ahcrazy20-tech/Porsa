@@ -72,3 +72,23 @@ def run_checks(conn, today: date, symbols: list[str] | None = None) -> pd.DataFr
         all_issues.extend(check_symbol(symbol, storage.load_prices(conn, symbol), today))
     storage.replace_issues(conn, symbols, all_issues)
     return pd.DataFrame(all_issues, columns=["symbol", "date", "issue", "detail"])
+
+
+# ---------- clean data for analysis ----------
+
+def analysis_start(conn, symbol: str) -> date | None:
+    """Date from which the symbol's data is trusted: the day of its last
+    price_jump (unadjusted bonus shares, split, or a real re-pricing). Earlier
+    bars are on a different price scale, so analysis must ignore them.
+    None = no jump, use the full history. Needs `check` to have run."""
+    row = conn.execute(
+        "SELECT MAX(date) FROM data_issues WHERE symbol = ? AND issue = 'price_jump'",
+        (symbol,),
+    ).fetchone()
+    return date.fromisoformat(row[0]) if row and row[0] else None
+
+
+def load_clean_prices(conn, symbol: str) -> pd.DataFrame:
+    """Prices to use for indicators/backtest: only the bars after the last
+    suspicious jump (the jump day itself is the first bar kept)."""
+    return storage.load_prices(conn, symbol, start=analysis_start(conn, symbol))

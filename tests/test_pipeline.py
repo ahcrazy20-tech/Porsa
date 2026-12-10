@@ -136,3 +136,15 @@ def test_quality_separates_spike_from_jump_and_flags_illiquid():
     kinds = sorted(i["issue"] for i in issues)
     # spike up and the drop back the next day = one spike, not a jump
     assert kinds == ["illiquid", "price_spike"]
+
+
+def test_load_clean_prices_starts_at_last_jump(conn):
+    bars = normalize_prices(make_bars(date(2025, 1, 1), 300))
+    for c in ["open", "high", "low", "close"]:
+        bars.loc[100:, c] = bars.loc[100:, c] / 2   # first jump
+        bars.loc[200:, c] = bars.loc[200:, c] / 2   # last jump
+    storage.save_prices(conn, "AAA", bars, "fake")
+    quality.run_checks(conn, bars["date"].iloc[-1], ["AAA"])
+    clean = quality.load_clean_prices(conn, "AAA")
+    assert len(clean) == 100
+    assert clean["date"].iloc[0] == bars["date"].iloc[200]
