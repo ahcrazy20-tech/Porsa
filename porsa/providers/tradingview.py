@@ -6,6 +6,7 @@ changes something. Keep this file the ONLY place that knows about it.
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 import pandas as pd
@@ -56,6 +57,11 @@ class TradingViewProvider(DataProvider):
             full = row.get("s", "")  # e.g. "EGX:COMI"
             exchange, _, ticker = full.partition(":")
             if exchange != config.EXCHANGE or not ticker:
+                continue
+            # Real EGX tickers are short letter codes (COMI, ETEL). The screener
+            # also returns ISIN-style codes (EGS30AJ1C016-EGP) for other
+            # instruments; skip those.
+            if not re.fullmatch(r"[A-Z]{2,6}", ticker):
                 continue
             desc = row.get("d", [None, None])[1] or ticker
             records.append({"symbol": ticker, "name": desc})
