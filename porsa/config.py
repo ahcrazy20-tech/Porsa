@@ -96,6 +96,30 @@ EXCLUDE_ILLIQUID = True
 MAX_LAG_DAYS = 5
 REPORTS_DIR = ROOT_DIR / "reports"
 
+# --- Phase 3: backtest ---
+# Trading costs per order (buy or sell), from Thndr's fee page (checked
+# 2026-12): brokerage 0.1% + 2 EGP fixed, EGX 0.01%, MCDR 0.01%,
+# FRA 0.005% (min 1 EGP), risk insurance 0.005%, stamp duty 0.05%.
+COST_PCT_PER_SIDE = 0.001 + 0.0001 + 0.0001 + 0.00005 + 0.0005   # FRA handled below
+COST_FIXED_EGP = 2.0
+FRA_PCT = 0.00005
+FRA_MIN_EGP = 1.0
+# Money put in each trade. Matters only because of the fixed fees.
+POSITION_EGP = 20_000
+# Slippage per side (buy a bit higher, sell a bit lower than the bar price).
+# Thinner stocks have wider spreads. Liquidity is measured on the signal day.
+SLIPPAGE_LIQUID = 0.003        # median daily value >= SLIPPAGE_LIQUID_EGP
+SLIPPAGE_THIN = 0.006          # MIN_DAILY_VALUE_EGP .. SLIPPAGE_LIQUID_EGP
+SLIPPAGE_LIQUID_EGP = 5_000_000
+# Close the trade at the close after this many trading days if neither the
+# target nor the stop was hit.
+MAX_HOLD_DAYS = 20
+# Out-of-sample split: results from this date on were never used to choose
+# anything. Any future tuning of weights must use only data before it.
+OOS_START = date(2022, 1, 1)
+# Portfolio simulation: at most this many open trades, equal money each.
+PORTFOLIO_SLOTS = 5
+
 # Optional TradingView login (read from environment, never hard-code it).
 TV_USERNAME = os.environ.get("TV_USERNAME")
 TV_PASSWORD = os.environ.get("TV_PASSWORD")

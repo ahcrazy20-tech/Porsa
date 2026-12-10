@@ -6,6 +6,7 @@
     python -m porsa.cli check                # data quality report
     python -m porsa.cli status               # what is in the database
     python -m porsa.cli analyze              # indicators + score for all stocks
+    python -m porsa.cli backtest             # test the score on past data (phase 3)
 
 Add --symbols COMI ETEL to work on a few stocks only (good for testing).
 """
@@ -15,7 +16,7 @@ import argparse
 import logging
 import sys
 
-from . import config, pipeline, quality, scoring, storage
+from . import backtest, config, pipeline, quality, scoring, storage
 from .providers import ProviderError, get_provider
 
 
@@ -51,7 +52,8 @@ def _print_issues(issues) -> None:
 REPORT_COLS = ["symbol", "name", "signal", "score", "close", "target", "stop",
                "target_pct", "stop_pct", "rr", "trend", "momentum", "macd", "volume",
                "setup", "rsi", "atr_pct", "vol_ratio", "support", "resistance",
-               "target_basis", "value_m_egp", "bars", "date", "excluded"]
+               "target_basis", "value_m_egp", "bars", "date", "excluded",
+               "hist_win_rate", "hist_avg_ret", "hist_trades"]
 
 
 def _analyze(conn, symbols, top: int) -> None:
@@ -59,6 +61,12 @@ def _analyze(conn, symbols, top: int) -> None:
     if "score" not in result:
         print("No stock has enough data to score.")
         return
+    # Historical result of the same signal type, from the last backtest.
+    hist = backtest.hist_win_rates()
+    for col, key in [("hist_win_rate", "win_rate"), ("hist_avg_ret", "avg_ret"),
+                     ("hist_trades", "trades")]:
+        result[col] = [hist.get(sig, {}).get(key) if sig else None
+                       for sig in result.get("signal", [""] * len(result))]
     result = result.reindex(columns=REPORT_COLS).round(2)
     config.REPORTS_DIR.mkdir(exist_ok=True)
     path = config.REPORTS_DIR / "latest_scores.csv"
@@ -73,7 +81,8 @@ def _analyze(conn, symbols, top: int) -> None:
 
     picks = pickable[pickable["signal"] != ""]
     print(f"\n=== Picks (score >= {config.SCORE_WATCH} and R:R >= {config.MIN_RR}): {len(picks)} ===")
-    print(picks[["signal"] + show].to_string(index=False) if not picks.empty else "None today.")
+    print(picks[["signal"] + show + ["hist_win_rate", "hist_avg_ret"]].to_string(index=False)
+          if not picks.empty else "None today.")
 
     waiting = pickable[(pickable["signal"] == "") & (pickable["score"] >= config.SCORE_WATCH)]
     print(f"\n=== Good chart but weak R:R (wait for a pullback or a breakout): {len(waiting)} ===")
@@ -83,7 +92,66 @@ def _analyze(conn, symbols, top: int) -> None:
     print(f"\n=== Top {top} pickable by score ===")
     print(pickable[show].head(top).to_string(index=False))
     print(f"\nFull table: {path.relative_to(config.ROOT_DIR)}")
-    print("Scores are NOT backtested yet (phase 3). Treat them as a watchlist, not buy orders.")
+    if not hist:
+        print("No backtest results yet: run `backtest` to fill hist_win_rate.")
+    else:
+        for sig, h in hist.items():
+            print(f"Backtest {sig}: win rate {h['win_rate']:.1f}%, average trade "
+                  f"{h['avg_ret']:+.2f}% after costs ({h['trades']:.0f} past trades)")
+        if all(h["avg_ret"] <= 0 for h in hist.values()):
+            print("WARNING: in the backtest these signals LOST money on average after costs. "
+                  "Treat them as a watchlist, not buy orders.")
+
+
+def _backtest(conn, symbols) -> None:
+    res = backtest.run(conn, symbols)
+    if res["days"].empty:
+        print("Not enough data to backtest.")
+        return
+    summary = backtest.summary_table(res)
+    yearly = backtest.yearly_table(res["signals"], res["days"])
+    port = backtest.portfolio(res["signals"])
+    config.REPORTS_DIR.mkdir(exist_ok=True)
+    out = config.REPORTS_DIR
+    summary.round(2).to_csv(out / "backtest_summary.csv", index=False)
+    yearly.round(2).to_csv(out / "backtest_yearly.csv", index=False)
+    if not res["signals"].empty:
+        cols = ["symbol", "signal", "period", "signal_date", "entry_date", "exit_date",
+                "score", "rr", "entry", "stop", "target", "exit", "reason", "days", "ret_pct"]
+        res["signals"][cols].round(3).to_csv(out / "backtest_trades.csv", index=False)
+
+    main_groups = ["baseline_all", "baseline_rr", "rr_score_<40", "rr_score_40-54",
+                   "rr_score_55-69", "rr_score_70+", "watch", "strong", "watch+strong"]
+    show = ["group", "trades", "win_rate", "avg_ret", "median_ret", "profit_factor",
+            "hit_target", "hit_stop", "avg_days"]
+    print("=== Backtest of the phase 2 score ===")
+    print(f"costs per side: {config.COST_PCT_PER_SIDE * 100:.3f}% + {config.COST_FIXED_EGP:g} EGP "
+          f"+ FRA; slippage {config.SLIPPAGE_LIQUID * 100:.1f}% / {config.SLIPPAGE_THIN * 100:.1f}% "
+          f"per side; max hold {config.MAX_HOLD_DAYS} days; returns are % per trade after all costs")
+    for period in ("all", "in_sample", "out_of_sample"):
+        t = summary[(summary["period"] == period) & summary["group"].isin(main_groups)]
+        print(f"\n--- {period} ---")
+        print(t[show].round(2).to_string(index=False))
+    print("\n--- signals vs baseline by year ---")
+    print(yearly.round(2).to_string(index=False))
+    if port:
+        print(f"\n--- account with {config.PORTFOLIO_SLOTS} slots ---")
+        print(f"trades taken {port['trades_taken']}, money x{port['final_multiple']:.2f} in "
+              f"{port['years']:.1f} years (CAGR {port['cagr_pct']:+.1f}%), "
+              f"worst drawdown {port['max_drawdown_pct']:.1f}%")
+    sig = summary[(summary["period"] == "all") & (summary["group"] == "watch+strong")]
+    base = summary[(summary["period"] == "all") & (summary["group"] == "baseline_rr")]
+    if not sig.empty and not base.empty:
+        s_ret, b_ret = sig["avg_ret"].iloc[0], base["avg_ret"].iloc[0]
+        print("\n=== Verdict ===")
+        if s_ret <= 0:
+            print(f"NO tradable edge: signals average {s_ret:+.2f}% per trade after costs.")
+        else:
+            print(f"Signals average {s_ret:+.2f}% per trade after costs.")
+        print(f"Same rules on any stock with R:R >= {config.MIN_RR}: {b_ret:+.2f}%. "
+              f"Score adds {s_ret - b_ret:+.2f} points per trade.")
+    print(f"\nFiles: reports/backtest_summary.csv, backtest_yearly.csv, backtest_trades.csv")
+    print("Note: only stocks listed today are tested (delisted ones missing) -> results are flattered.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -96,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
-    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze"])
+    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest"])
     parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
     parser.add_argument("--symbols", nargs="+", help="only these tickers, e.g. COMI ETEL")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -121,6 +189,10 @@ def _main(argv: list[str] | None = None) -> int:
 
     if args.command == "analyze":
         _analyze(conn, symbols, args.top)
+        return 0
+
+    if args.command == "backtest":
+        _backtest(conn, symbols)
         return 0
 
     if args.command == "check":
