@@ -11,6 +11,8 @@
     python -m porsa.cli research --stage dev       # phase 3b experiments on 2015-2021
     python -m porsa.cli research --stage holdout   # frozen finalists on 2022+ (run rarely!)
     python -m porsa.cli research --stage validate  # round 4 checks of the final strategy
+    python -m porsa.cli daily                # phase 4: signals + paper portfolio + JSON + Telegram
+    python -m porsa.cli telegram-test        # send a test message / show your chat id
 
 Add --symbols COMI ETEL to work on a few stocks only (good for testing).
 """
@@ -204,6 +206,39 @@ def _research(conn, stage: str) -> None:
           "holdout_log.csv (one row per holdout run: keep it short!)")
 
 
+def _daily(conn, send: bool) -> None:
+    import warnings
+
+    from .live import daily, telegram
+    warnings.filterwarnings("ignore")
+    out = daily.run(conn)
+    msg = telegram.format_report(out)
+    print(msg)
+    print(f"\nFiles: {config.PAPER_STATE}, "
+          f"{config.LATEST_JSON}")
+    if send:
+        telegram.send(msg)
+
+
+def _telegram_test() -> int:
+    from .live import telegram
+    if not config.TELEGRAM_BOT_TOKEN:
+        print("TELEGRAM_BOT_TOKEN is not set. Add it in GitHub: Settings -> Secrets and variables -> "
+              "Actions -> New repository secret.")
+        return 1
+    chats = telegram.find_chat_ids()
+    if chats:
+        print("Chats that wrote to the bot (put the number in the TELEGRAM_CHAT_ID secret):")
+        for cid, name in chats:
+            print(f"  chat id: {cid}   ({name})")
+    elif not config.TELEGRAM_CHAT_ID:
+        print("No chat found. Open your bot in Telegram, press Start (or send /start), then run this again.")
+    if config.TELEGRAM_CHAT_ID:
+        ok = telegram.send("✅ Porsa: البوت شغال. التقرير اليومي هيوصلك هنا بعد إقفال البورصة.")
+        return 0 if ok else 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
@@ -215,11 +250,12 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
     parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest",
-                                            "benchmarks", "research"])
+                                            "benchmarks", "research", "daily", "telegram-test"])
     parser.add_argument("--stage", choices=["dev", "holdout", "validate"], default="dev",
                         help="research: development period or holdout")
     parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
     parser.add_argument("--symbols", nargs="+", help="only these tickers, e.g. COMI ETEL")
+    parser.add_argument("--no-send", action="store_true", help="daily: do not send to Telegram")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -246,6 +282,13 @@ def _main(argv: list[str] | None = None) -> int:
 
     if args.command == "backtest":
         _backtest(conn, symbols)
+        return 0
+
+    if args.command == "telegram-test":
+        return _telegram_test()
+
+    if args.command == "daily":
+        _daily(conn, send=not args.no_send)
         return 0
 
     if args.command == "research":

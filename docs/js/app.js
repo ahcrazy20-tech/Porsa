@@ -91,7 +91,9 @@ function viewToday() {
   const backupSet = new Set((d.orders?.buy || []).filter((o) => o.backup).map((o) => o.symbol));
   let html = `<h2>ترشيحات بعد إقفال <span class="num">${esc(d.data_date)}</span></h2>`;
   if (!sigs.length) {
-    const perYear = stats() ? Math.round(stats().trades / 12) : 70;
+    const yrs = (String(stats()?.period || "").match(/\d{4}/g) || []).map(Number);
+    const span = yrs.length >= 2 ? Math.max(yrs[yrs.length - 1] - yrs[0] + 1, 1) : 11;
+    const perYear = stats() ? Math.round(stats().trades / span) : 75;
     html += `<div class="card"><h3>مفيش إشارة شراء النهارده</h3>
       <p>ده الطبيعي في أغلب الأيام: الاستراتيجية بتدّي حوالي <span class="num">${perYear}</span> إشارة في السنة كلها.
       الفلوس الفاضية تفضل في صندوق نقدي (عائد حوالي <span class="num">${fmt(d.cash_rate_pct, 1)}%</span> في السنة).</p></div>`;

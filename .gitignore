@@ -7,3 +7,6 @@ venv/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# The database lives on the GitHub Release "data-latest" (scripts/db.sh), not in git.
+data/porsa.db
