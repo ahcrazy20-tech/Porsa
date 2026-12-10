@@ -26,7 +26,7 @@ porsa/
 
 ## التثبيت على ويندوز (مرة واحدة بس)
 
-1. **Python 3.11 أو أحدث**: نزّله من https://www.python.org/downloads/ ، ووإنت بتثبّته **علّم على "Add python.exe to PATH"**.
+1. **Python 3.11 أو أحدث**: نزّله من https://www.python.org/downloads/ ، وإنت بتثبّته **علّم على "Add python.exe to PATH"**.
 2. **Git**: نزّله من https://git-scm.com/download/win وثبّته بالإعدادات الافتراضية. ده لازم عشان مكتبة tvdatafeed بتتنزل من GitHub.
 3. افتح **PowerShell** وانسخ الريبو:
    ```powershell
