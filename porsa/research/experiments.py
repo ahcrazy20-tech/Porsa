@@ -176,6 +176,11 @@ def round4_screen() -> list[dict]:
 
 
 # Filled in after the round 4 screen, before any half-B run.
+# Screen result (half A, 2015-2021), baseline R1 Sharpe-above-cash 1.03, CAGR 30.9%:
+# no idea reached +0.10 Sharpe without losing CAGR. R8 (3 slots) 1.04 / 36.2%,
+# R4 (breadth) 1.02, R5 (RS) 1.00, R6 1.01, R3 (add 52w high) 0.74, R7 0.94,
+# R9 (risk sizing) 0.79, R2 (idle in EGX30) 0.46 with -54% drawdown.
+# Only the money-market idle rule (R0 0.76 -> R1 1.03) helped.
 R4_PASSED: list[str] = []
 
 
