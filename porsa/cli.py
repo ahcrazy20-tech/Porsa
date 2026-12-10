@@ -32,8 +32,19 @@ def _print_issues(issues) -> None:
         print("No issues found.")
         return
     print(issues.groupby("issue").size().to_string())
-    print("\nDetails (also saved in table data_issues):")
-    print(issues.to_string(index=False, max_colwidth=80))
+
+    # The important list: lasting jumps in stocks that are actually tradable.
+    illiquid = set(issues.loc[issues["issue"] == "illiquid", "symbol"])
+    jumps = issues[(issues["issue"] == "price_jump") & ~issues["symbol"].isin(illiquid)]
+    print(f"\nPrice jumps in liquid stocks (possible unadjusted bonus shares/split): {len(jumps)}")
+    if not jumps.empty:
+        print(jumps.sort_values("date", ascending=False).head(50)
+              .to_string(index=False, max_colwidth=80))
+    other = issues[issues["issue"].isin(["no_data", "stale"])]
+    if not other.empty:
+        print("\nNo data / stale:")
+        print(other.to_string(index=False, max_colwidth=80))
+    print("\nIlliquid stocks:", len(illiquid), "(full list in table data_issues)")
 
 
 def main(argv: list[str] | None = None) -> int:

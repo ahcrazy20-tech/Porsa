@@ -29,7 +29,7 @@ def make_bars(start: date, n: int, price: float = 10.0) -> pd.DataFrame:
     closes = [price * (1 + 0.001 * i) for i in range(n)]
     return pd.DataFrame({
         "date": days, "open": closes, "high": [c * 1.01 for c in closes],
-        "low": [c * 0.99 for c in closes], "close": closes, "volume": 1000,
+        "low": [c * 0.99 for c in closes], "close": closes, "volume": 1_000_000,
     })
 
 
@@ -108,7 +108,7 @@ def test_quality_flags_unadjusted_bonus_shares():
         bars.loc[100:, c] = bars.loc[100:, c] / 2  # price halves overnight
     issues = quality.check_symbol("AAA", bars, bars["date"].iloc[-1])
     kinds = [i["issue"] for i in issues]
-    assert kinds == ["big_move"]
+    assert kinds == ["price_jump"]
     assert issues[0]["date"] == bars["date"].iloc[100].isoformat()
 
 
@@ -125,3 +125,14 @@ def test_refresh_symbols_marks_delisted_inactive(conn, tmp_path, monkeypatch):
     pipeline.refresh_symbols(conn, FakeProvider({"AAA": None, "BBB": None}))
     pipeline.refresh_symbols(conn, FakeProvider({"AAA": None}))
     assert storage.active_symbols(conn) == ["AAA"]
+
+
+def test_quality_separates_spike_from_jump_and_flags_illiquid():
+    bars = normalize_prices(make_bars(date(2026, 1, 1), 200))
+    bars["volume"] = 10  # ~100 EGP/day -> illiquid
+    bars.loc[50, "close"] = bars.loc[50, "close"] * 1.5  # one-day spike
+    bars.loc[50, "high"] = bars.loc[50, "close"]
+    issues = quality.check_symbol("AAA", bars, bars["date"].iloc[-1])
+    kinds = sorted(i["issue"] for i in issues)
+    # spike up and the drop back the next day = one spike, not a jump
+    assert kinds == ["illiquid", "price_spike"]

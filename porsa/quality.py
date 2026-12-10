@@ -34,14 +34,33 @@ def check_symbol(symbol: str, df: pd.DataFrame, today: date) -> list[dict]:
     for r in bad.itertuples(index=False):
         add("bad_ohlc", r.date, f"O={r.open} H={r.high} L={r.low} C={r.close}")
 
-    # Moves bigger than the EGX daily limit -> likely unadjusted bonus shares/split.
-    move = df["close"].pct_change()
-    big = df[move.abs() > config.MAX_DAILY_MOVE]
-    for idx, r in big.iterrows():
-        prev = df["close"].iloc[idx - 1]
-        add("big_move", r["date"],
-            f"close {prev:g} -> {r['close']:g} ({move.iloc[idx]:+.0%}); "
-            "check for bonus shares / split not adjusted")
+    # Very low traded value -> not tradable in practice, and its data is noisy.
+    recent = df.tail(config.LIQUIDITY_BARS)
+    median_value = float((recent["close"] * recent["volume"]).median())
+    if median_value < config.MIN_DAILY_VALUE_EGP:
+        add("illiquid", df["date"].iloc[-1],
+            f"median daily value {median_value:,.0f} EGP over last {len(recent)} bars")
+
+    # Moves bigger than the EGX daily limit.
+    #  - price_spike: price comes back within a few days -> bad tick / thin trade.
+    #  - price_jump: price stays at the new level -> possibly bonus shares / split
+    #    that the provider did NOT adjust. These matter most.
+    closes = df["close"].reset_index(drop=True)
+    move = closes.pct_change()
+    skip: set[int] = set()  # the "way back" days of a spike already reported
+    for idx in move[move.abs() > config.MAX_DAILY_MOVE].index:
+        if idx in skip:
+            continue
+        prev = closes.iloc[idx - 1]
+        after = closes.iloc[idx + 1: idx + 1 + config.SPIKE_REVERT_DAYS]
+        back = after[(after / prev - 1).abs() < config.SPIKE_REVERT_TOLERANCE]
+        text = f"close {prev:g} -> {closes.iloc[idx]:g} ({move.iloc[idx]:+.0%})"
+        if not back.empty:
+            skip.update(range(idx + 1, back.index[0] + 1))
+            add("price_spike", df["date"].iloc[idx], text + ", came back within days")
+        else:
+            add("price_jump", df["date"].iloc[idx],
+                text + "; check for bonus shares / split not adjusted")
 
     return issues
 
