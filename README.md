@@ -24,10 +24,20 @@ porsa/
 └── requirements.txt
 ```
 
-## التثبيت على ويندوز (مرة واحدة بس)
+## التشغيل من الموبايل (من غير كمبيوتر)
+
+البرنامج بيشتغل على سيرفرات GitHub، وإنت بتدوس الزرار من الموبايل بس.
+
+1. افتح https://github.com/ahcrazy20-tech/Porsa/actions/workflows/data-manual.yml من المتصفح، أو افتح الريبو من تطبيق GitHub وادخل على **Actions**.
+2. اختار **EGX data (manual)** ← اضغط **Run workflow**.
+3. من خانة **command** اختار الأمر اللي عايزه، وفي خانة **symbols** اكتب أسهم معيّنة (زي `COMI ETEL`)، أو سيبها فاضية عشان يشتغل على كل الأسهم.
+4. اضغط **Run workflow** الأخضر. بعد ما يخلص، افتح الـ run وانزل تحت هتلاقي النتيجة في **Summary**.
+5. لو الأمر سحب بيانات، الداتابيز الجديدة بتتحفظ في الريبو لوحدها.
+
+## التثبيت على ويندوز (اختياري، لو عندك كمبيوتر)
 
 1. **Python 3.11 أو أحدث**: نزّله من https://www.python.org/downloads/ ، وإنت بتثبّته **علّم على "Add python.exe to PATH"**.
-2. **Git**: نزّله من https://git-scm.com/download/win وثبّته بالإعدادات الافتراضية. ده لازم عشان مكتبة tvdatafeed بتتنزل من GitHub.
+2. **Git**: نزّله من https://git-scm.com/download/win وثبّته بالإعدادات الافتراضية.
 3. افتح **PowerShell** وانسخ الريبو:
    ```powershell
    cd $HOME\Documents
