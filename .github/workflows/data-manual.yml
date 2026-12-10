@@ -1,0 +1,82 @@
+# Run the data commands from the GitHub website/app (no PC needed).
+# Actions tab -> "EGX data (manual)" -> Run workflow.
+# The daily automatic schedule will be added in phase 4.
+name: EGX data (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "What to run"
+        type: choice
+        options: [backfill, update, check, status, symbols]
+        default: update
+      symbols:
+        description: "Optional: only these tickers, separated by spaces (e.g. COMI ETEL). Empty = all stocks"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write   # needed to commit the updated database back
+
+concurrency:
+  group: porsa-data  # never run two data jobs at the same time
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Run porsa ${{ inputs.command }}
+        env:
+          COMMAND: ${{ inputs.command }}
+          SYMBOLS: ${{ inputs.symbols }}
+          TV_USERNAME: ${{ secrets.TV_USERNAME }}
+          TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
+        run: |
+          set -o pipefail
+          # Only allow letters, digits and spaces in the symbols box.
+          if [[ -n "$SYMBOLS" && ! "$SYMBOLS" =~ ^[A-Za-z0-9\ ]+$ ]]; then
+            echo "Invalid symbols input: use tickers separated by spaces"; exit 1
+          fi
+          ARGS=("$COMMAND")
+          if [[ -n "$SYMBOLS" ]]; then ARGS+=(--symbols $SYMBOLS); fi
+          python -m porsa.cli "${ARGS[@]}" 2>&1 | tee output.txt
+
+      - name: Show result on the run page
+        if: always()
+        run: |
+          {
+            echo "## porsa ${{ inputs.command }}"
+            echo '```'
+            if [ -f output.txt ]; then tail -n 300 output.txt; else echo "no output"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save database to the repo
+        if: success()
+        run: |
+          git config user.name "porsa-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/porsa.db data/symbols.csv 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No data changes to commit"
+          else
+            git commit -m "data: ${{ inputs.command }} $(date -u +%Y-%m-%d)"
+            git push
+          fi
