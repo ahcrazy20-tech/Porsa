@@ -147,8 +147,22 @@ CBE_DEPOSIT_RATE = [
     ("2023-03-30", 18.25), ("2023-08-03", 19.25),
     ("2024-02-01", 21.25), ("2024-03-06", 27.25),
     ("2025-04-17", 25.00), ("2025-05-22", 24.00), ("2025-08-28", 22.00), ("2025-10-02", 21.00),
+    # added 2026-12-10 from news reports: cuts in Dec 2025 and Feb 2026, then a
+    # +1 point hike on 2026-10-29 (first hike since 2024)
+    ("2025-12-25", 20.00), ("2026-02-12", 19.00), ("2026-10-29", 20.00),
 ]
 CASH_SPREAD = 3.0      # percentage points below the CBE rate (fund fees, tax, delays)
+
+# --- Phase 4: daily signals, paper trading, Telegram ---
+# Paper portfolio (forward test of the final strategy). Created on the first
+# `daily` run with PAPER_START_EQUITY; delete the file to start over.
+PAPER_STATE = Path(os.environ.get("PORSA_PAPER", DATA_DIR / "paper" / "portfolio.json"))
+PAPER_START_EQUITY = 100_000.0
+# JSON read by the phone dashboard (served from the repo, see PROJECT_STATUS.md).
+LATEST_JSON = Path(os.environ.get("PORSA_LATEST_JSON", ROOT_DIR / "docs" / "data" / "latest.json"))
+# Telegram bot (set as GitHub secrets, never in the code).
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 # Optional TradingView login (read from environment, never hard-code it).
 TV_USERNAME = os.environ.get("TV_USERNAME")

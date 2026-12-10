@@ -38,6 +38,11 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
+      - name: Get database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/db.sh get
+
       - name: Run research ${{ inputs.stage }}
         env:
           STAGE: ${{ inputs.stage }}

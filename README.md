@@ -28,7 +28,8 @@ porsa/
 │   ├── backtest_yearly.csv    # signals vs baseline, year by year
 │   └── backtest_trades.csv    # every simulated signal trade
 ├── data/
-│   ├── porsa.db               # the database (created on first run)
+│   ├── porsa.db               # the database (NOT in git: kept on the Release "data-latest")
+│   ├── paper/portfolio.json   # phase 4: the paper portfolio (forward test)
 │   └── symbols.csv            # saved list of EGX stocks
 └── requirements.txt
 ```
@@ -41,7 +42,7 @@ porsa/
 2. اختار **EGX data (manual)** ← اضغط **Run workflow**.
 3. من خانة **command** اختار الأمر اللي عايزه، وفي خانة **symbols** اكتب أسهم معيّنة (زي `COMI ETEL`)، أو سيبها فاضية عشان يشتغل على كل الأسهم.
 4. اضغط **Run workflow** الأخضر. بعد ما يخلص، افتح الـ run وانزل تحت هتلاقي النتيجة في **Summary**.
-5. لو الأمر سحب بيانات، الداتابيز الجديدة بتتحفظ في الريبو لوحدها.
+5. لو الأمر سحب بيانات، الداتابيز الجديدة بتترفع لوحدها كملف على Release اسمه `data-latest` (مش جوه git، عشان الريبو ميكبرش).
 
 ## التثبيت على ويندوز (اختياري، لو عندك كمبيوتر)
 
@@ -195,3 +196,19 @@ $env:TV_USERNAME="your_user"; $env:TV_PASSWORD="your_pass"
 - `holdout`: الـ 3 استراتيجيات المجمّدة (`FINALISTS` في `porsa/research/experiments.py`) على 2022 لحد النهارده، مع اختبار الحظ. كل مرة بتشغّله بتتسجل في `holdout_log.csv`. **متعدّلش الاستراتيجيات بعد ما تشوف نتيجته**، وإلا الامتحان مش هيبقى ليه لازمة.
 
 شرح النتيجة والقواعد في `PROJECT_STATUS.md`.
+
+## التشغيل اليومي التلقائي + المحفظة الورقية (المرحلة 4)
+
+- الـ workflow **Daily signals** (`.github/workflows/daily.yml`) بيشتغل لوحده من الأحد للخميس الساعة 13:30 UTC (يعني 3:30 العصر في الشتا و4:30 في الصيف بتوقيت القاهرة). GitHub ساعات بيتأخر نص ساعة لساعة.
+- بيعمل: تحديث الأسعار ← تحديث EGX30 ← إشارات F5 ← يوم جديد في المحفظة الورقية ← تقرير تليجرام ← يحفظ `data/paper/portfolio.json` و `docs/data/latest.json` في الريبو.
+- تقدر تشغّله بإيدك: Actions ← **Daily signals** ← Run workflow.
+- المحفظة الورقية بتبدأ بـ 100,000 جنيه في أول تشغيل. عشان تبدأ من الأول: امسح `data/paper/portfolio.json`.
+- لو الشغل فشل، بيبعتلك رسالة على تليجرام فيها لينك الـ run.
+
+### تجهيز بوت تليجرام (مرة واحدة)
+1. في تليجرام دوّر على **@BotFather** (عليه علامة زرقا) ← Start ← ابعت `/newbot` ← اكتب اسم ← اكتب username لازم يخلص بـ `bot`. هيبعتلك **token** شكله `123456:ABC...`. انسخه ومتبعتهوش لحد.
+2. افتح البوت الجديد بتاعك (اللينك في رسالة BotFather) واضغط **Start**.
+3. في GitHub من المتصفح: الريبو ← **Settings** ← **Secrets and variables** ← **Actions** ← **New repository secret**. الاسم `TELEGRAM_BOT_TOKEN` والقيمة الـ token.
+4. Actions ← **EGX data (manual)** ← Run workflow ← command = `telegram-test`. افتح الـ run ← Summary: هتلاقي `chat id: 123456789`.
+5. اعمل secret تاني اسمه `TELEGRAM_CHAT_ID` بالرقم ده.
+6. شغّل `telegram-test` تاني: المفروض توصلك رسالة "البوت شغال".
