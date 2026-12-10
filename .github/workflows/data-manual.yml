@@ -9,7 +9,7 @@ on:
       command:
         description: "What to run"
         type: choice
-        options: [analyze, backfill, update, check, status, symbols]
+        options: [analyze, backtest, backfill, update, check, status, symbols]
         default: update
       symbols:
         description: "Optional: only these tickers, separated by spaces (e.g. COMI ETEL). Empty = all stocks"
@@ -57,7 +57,7 @@ jobs:
           ARGS=("$COMMAND")
           if [[ -n "$SYMBOLS" ]]; then ARGS+=(--symbols $SYMBOLS); fi
           python -m porsa.cli "${ARGS[@]}" 2>&1 | tee output.txt
-          if [[ "$COMMAND" != "status" && "$COMMAND" != "analyze" ]]; then
+          if [[ "$COMMAND" != "status" && "$COMMAND" != "analyze" && "$COMMAND" != "backtest" ]]; then
             echo "" | tee -a output.txt
             python -m porsa.cli status 2>&1 | tee -a output.txt
           fi
@@ -77,7 +77,8 @@ jobs:
         run: |
           git config user.name "porsa-bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in data/porsa.db data/symbols.csv reports/latest_scores.csv; do
+          for f in data/porsa.db data/symbols.csv reports/latest_scores.csv \
+                   reports/backtest_summary.csv reports/backtest_yearly.csv reports/backtest_trades.csv; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           if git diff --cached --quiet; then
