@@ -57,6 +57,10 @@ jobs:
           ARGS=("$COMMAND")
           if [[ -n "$SYMBOLS" ]]; then ARGS+=(--symbols $SYMBOLS); fi
           python -m porsa.cli "${ARGS[@]}" 2>&1 | tee output.txt
+          if [[ "$COMMAND" != "status" ]]; then
+            echo "" | tee -a output.txt
+            python -m porsa.cli status 2>&1 | tee -a output.txt
+          fi
 
       - name: Show result on the run page
         if: always()
@@ -73,7 +77,9 @@ jobs:
         run: |
           git config user.name "porsa-bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/porsa.db data/symbols.csv 2>/dev/null || true
+          for f in data/porsa.db data/symbols.csv; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
           if git diff --cached --quiet; then
             echo "No data changes to commit"
           else

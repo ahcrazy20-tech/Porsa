@@ -98,7 +98,8 @@ def run(conn, provider: DataProvider, symbols: list[str] | None = None,
         try:
             status = update_symbol(conn, provider, symbol, force_full=force_full)
             summary[status] += 1
-            log.info("[%d/%d] %s: %s", i, total, symbol, status)
+            last = storage.last_date(conn, symbol)
+            log.info("[%d/%d] %s: %s (last bar %s)", i, total, symbol, status, last)
         except ProviderError as exc:
             summary["error"] += 1
             summary["errors"].append(symbol)
