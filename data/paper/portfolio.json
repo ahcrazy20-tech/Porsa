@@ -1,0 +1,21 @@
+{
+ "version": 1,
+ "strategy": "F5_mmf",
+ "start_date": "2026-12-10",
+ "start_equity": 100000.0,
+ "last_date": "2026-12-10",
+ "cash": 100000.0,
+ "equity": 100000.0,
+ "positions": [],
+ "pending_buys": [],
+ "closed": [],
+ "equity_curve": [
+  {
+   "date": "2026-12-10",
+   "equity": 100000.0,
+   "cash": 100000.0,
+   "invested": 0.0
+  }
+ ],
+ "log": []
+}
