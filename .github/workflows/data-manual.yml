@@ -1,6 +1,7 @@
 # Run the data commands from the GitHub website/app (no PC needed).
 # Actions tab -> "EGX data (manual)" -> Run workflow.
-# The daily automatic schedule will be added in phase 4.
+# The daily automatic job is daily.yml (phase 4). The database is kept on the
+# GitHub Release "data-latest" (scripts/db.sh), not in git.
 name: EGX data (manual)
 
 on:
@@ -9,7 +10,7 @@ on:
       command:
         description: "What to run"
         type: choice
-        options: [analyze, backtest, backfill, update, check, status, symbols, benchmarks]
+        options: [analyze, backtest, backfill, update, check, status, symbols, benchmarks, telegram-test]
         default: update
       symbols:
         description: "Optional: only these tickers, separated by spaces (e.g. COMI ETEL). Empty = all stocks"
@@ -42,12 +43,19 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
+      - name: Get database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/db.sh get
+
       - name: Run porsa ${{ inputs.command }}
         env:
           COMMAND: ${{ inputs.command }}
           SYMBOLS: ${{ inputs.symbols }}
           TV_USERNAME: ${{ secrets.TV_USERNAME }}
           TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           set -o pipefail
           # Only allow letters, digits and spaces in the symbols box.
@@ -57,7 +65,7 @@ jobs:
           ARGS=("$COMMAND")
           if [[ -n "$SYMBOLS" ]]; then ARGS+=(--symbols $SYMBOLS); fi
           python -m porsa.cli "${ARGS[@]}" 2>&1 | tee output.txt
-          if [[ "$COMMAND" != "status" && "$COMMAND" != "analyze" && "$COMMAND" != "backtest" && "$COMMAND" != "benchmarks" ]]; then
+          if [[ "$COMMAND" != "status" && "$COMMAND" != "analyze" && "$COMMAND" != "backtest" && "$COMMAND" != "benchmarks" && "$COMMAND" != "telegram-test" ]]; then
             echo "" | tee -a output.txt
             python -m porsa.cli status 2>&1 | tee -a output.txt
           fi
@@ -72,12 +80,18 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save database to the repo
+      - name: Save database (release file)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/db.sh put
+
+      - name: Save reports to the repo
         if: success()
         run: |
           git config user.name "porsa-bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in data/porsa.db data/symbols.csv reports/latest_scores.csv \
+          for f in data/symbols.csv reports/latest_scores.csv \
                    reports/backtest_summary.csv reports/backtest_yearly.csv reports/backtest_trades.csv; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
@@ -85,5 +99,6 @@ jobs:
             echo "No data changes to commit"
           else
             git commit -m "data: ${{ inputs.command }} $(date -u +%Y-%m-%d)"
-            git push
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

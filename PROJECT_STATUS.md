@@ -1,6 +1,6 @@
 # PROJECT_STATUS — Porsa (محلل أسهم البورصة المصرية)
 
-آخر تحديث: 2026-12-10 (المرحلة 3ب + الجولة 4)
+آخر تحديث: 2026-12-10 (المرحلة 4: التشغيل اليومي + المحفظة الورقية)
 
 ## الهدف باختصار
 تحليل كل أسهم EGX يوميًا بعد الإقفال، وترشيح أسهم للمضاربة القصيرة (أيام لأسابيع). لكل سهم: score، هدف، وقف خسارة، R:R، ونسبة نجاح تاريخية من الـ backtest. احتمالات مش وعود، والتنفيذ يدوي من ثاندر.
@@ -101,11 +101,56 @@
 
 **الحكم الصريح:** الميزة في صفقة الـ breakout ثابتة في كل اختبار عملناه (فترتين، ونص أسهم مستقل، و walk-forward). وكحساب، مع الكاش في صندوق نقدي، كسب EGX30 في المتوسط بس مش كل سنة. **أي بحث زيادة دلوقتي غالبًا هيزوّد الـ overfitting أكتر ما هيزوّد الربح**: الجولة 4 جربت 10 أفكار منطقية وولا واحدة حسّنت. الحكم الجاي لازم يبقى على بيانات جديدة.
 
+### المرحلة 4: التشغيل اليومي + المحفظة الورقية + تليجرام (في PR)
+- **workflow تلقائي** `daily.yml`: الأحد للخميس 13:30 UTC (3:30 العصر شتا / 4:30 صيف بتوقيت القاهرة). بيحدّث الأسعار و EGX30، ويطلّع إشارات F5، ويلعب يوم جديد في المحفظة الورقية، ويبعت تقرير تليجرام، ويحفظ النتيجة في الريبو. لو فشل بيبعت رسالة فشل على تليجرام.
+- **المحفظة الورقية** (`porsa/live/paper.py`، الملف `data/paper/portfolio.json`): بتبدأ بـ 100,000 جنيه في أول تشغيل، وبتمشي يوم بيوم بنفس قواعد محرك الـ backtest بالظبط (فيه test بيأكد إن الاتنين بيطلّعوا نفس الصفقات ونفس قيمة الحساب). اللي اتقرر في يوم عمره ما بيتحسب تاني، فده سجل أمين لقدام. لو TradingView عدّل تاريخ سهم ماسكينه (منحة)، المركز بيتظبط من غير ما قيمته تتغير.
+- **تليجرام** (`porsa/live/telegram.py`): التقرير فيه قيمة المحفظة مقارنة بـ EGX30، اللي اتباع واتشرى النهارده، أوامر بكرة على الفتح (شراء بأقصى سعر = الإقفال +5%، والوقف التقريبي)، والمراكز المفتوحة بالوقف المتحرك الجديد.
+- **الداتابيز مبقتش في git**: بتترفع مضغوطة (حوالي 12 MB) كملف على Release اسمه `data-latest` (`scripts/db.sh get|put`)، ومعاها نسخة احتياطي من قبل آخر تشغيل. أول تشغيل بعد الدمج بياخد آخر نسخة كانت في git (commit `d8908ce`). الـ 7 نسخ القديمة لسه في تاريخ git (حوالي 12 MB)؛ مسحها محتاج إعادة كتابة التاريخ، ومش مستاهل.
+- **فايدة البنك المركزي** اتحدّثت: 20% (ديسمبر 2025)، 19% (فبراير 2026)، 20% (رفع 29 أكتوبر 2026). الصندوق النقدي في الحساب = الفايدة ناقص 3%، يعني 17% دلوقتي.
+- **ملف للوحة التحكم**: `docs/data/latest.json` (الـ schema تحت).
+
+**صراحة عن آخر 6 شهور:** لو المحفظة الورقية كانت بدأت 25 مايو 2026، كانت هتبقى -12.1% النهارده (22 صفقة، نجاح 23%)، و EGX30 -3.7% في نفس الفترة. ده جوه المتوقع من استراتيجية نسبة نجاحها 36% وأقصى نزولها التاريخي -34%، بس معناه إن الـ paper trading ممكن يبدأ بفترة وحشة، ولازم نديله 3–6 شهور على الأقل قبل الحكم.
+
+#### schema ملف `docs/data/latest.json` (schema_version 1)
+بيتكتب كل يوم على main، واللوحة بتقراه من `https://raw.githubusercontent.com/ahcrazy20-tech/Porsa/main/docs/data/latest.json`. الأرقام اللي مش موجودة بتبقى `null`.
+```
+schema_version: 1
+generated_at: ISO time (UTC)
+data_date: "YYYY-MM-DD"            last trading day in the data
+strategy:
+  id: "F5_mmf"
+  rules: {breakout_days, universe_top, min_value_egp, stop_atr, trail_atr, max_hold_days, slots, max_gap_pct}
+  stats: {period, trades, win_rate_pct, avg_ret_pct, median_ret_pct, avg_win_pct, avg_loss_pct,
+          avg_days, cagr_pct, max_dd_pct, egx30_cagr_pct}   backtest of the same rules, whole history, after costs
+cash_rate_pct: money market rate used for idle cash (CBE deposit rate - 3)
+costs: {pct_per_side, fixed_egp, fra_pct, fra_min_egp, slippage_liquid_pct, slippage_thin_pct}   percents, per order
+signals: [ today's F5 signals, best first
+  {symbol, name, signal_date, close, atr, max_entry (close * 1.05), est_stop (close - 2*atr), est_stop_pct,
+   ret120_pct, value_med_egp, slippage_pct, rank (1 = first), already_held} ]
+orders: {buy: [{symbol, rank, max_entry, est_stop, backup}], sell: [{symbol, reason}], free_slots}
+        what the paper portfolio does at the next open. backup = only if an earlier buy is skipped.
+today: {bought: [symbol], sold: [{symbol, reason, ret_pct}], skipped: [{symbol, why}], days_played: [date], notes: [text]}
+quotes: {SYMBOL: {name, close, atr, liq_rank, dates: [130 dates], closes: [130 closes]}}
+        top-50 liquid stocks + held + signalled. For trailing stops of your own positions:
+        stop = max(entry - 2*ATR, highest close since entry - 4*ATR)
+paper:
+  start_date, start_equity, equity, cash
+  summary: {return_pct, egx30_return_pct, trades, win_rate_pct, realized_pnl, days}
+  positions: [{symbol, name, signal_date, entry_date, entry, shares, cost_egp, stop (current trailing stop),
+               initial_stop, highest_close, days_held, last_close, value_egp (net of selling costs),
+               unrealized_pct, stop_distance_pct, exit_pending (null | "time")}]
+  closed: [last 50: {symbol, signal_date, entry_date, exit_date, entry, exit, reason, days, ret_pct, pnl}]
+  equity_curve: [{date, equity, cash, egx30 (EGX30 scaled to start_equity)}]
+```
+reason: `stop` (initial or trailing stop), `time` (120 days). entry/exit include slippage; ret_pct and pnl are after all costs.
+
 ## هيكل الملفات
 ```
 Porsa/
 ├── .github/workflows/data-manual.yml   # تشغيل يدوي من الموبايل (Actions -> Run workflow)
 ├── .github/workflows/research.yml      # تجارب المرحلة 3ب (dev / holdout)
+├── .github/workflows/daily.yml         # المرحلة 4: تشغيل تلقائي الأحد-الخميس
+├── scripts/db.sh                       # تنزيل/رفع الداتابيز من Release data-latest
 ├── porsa/
 │   ├── config.py              # كل الإعدادات
 │   ├── providers/
@@ -125,8 +170,12 @@ Porsa/
 │   │   ├── experiments.py     # كل التجارب اللي اتعملت + FINALISTS المجمّدين
 │   │   ├── validation.py      # deflated Sharpe، bootstrap، walk-forward
 │   │   └── runner.py          # تشغيل التطوير / الـ holdout / اختبار الحظ / validate
-│   └── cli.py                 # الأوامر
-├── tests/                     # اختبارات ببيانات وهمية (45 test)
+│   ├── live/                  # المرحلة 4
+│   │   ├── paper.py           # المحفظة الورقية يوم بيوم
+│   │   ├── daily.py           # الإشارات + latest.json
+│   │   └── telegram.py        # التقرير وإرساله
+│   └── cli.py                 # الأوامر (daily, telegram-test جداد)
+├── tests/                     # اختبارات ببيانات وهمية (49 test)
 ├── reports/
 │   ├── latest_scores.csv      # نتيجة آخر analyze
 │   ├── backtest_summary.csv   # نتايج الـ backtest لكل مجموعة وفترة
@@ -134,7 +183,9 @@ Porsa/
 │   ├── backtest_trades.csv    # كل صفقة اتعملت في الـ backtest
 │   └── research/              # dev_log (كل تجربة)، finalists، slot_luck، holdout_*
 ├── PROJECT_STATUS.md
-├── data/porsa.db              # الداتابيز
+├── data/porsa.db              # الداتابيز (مش في git، على Release data-latest)
+├── data/paper/portfolio.json  # المحفظة الورقية
+├── docs/data/latest.json      # ملف لوحة التحكم
 ├── data/symbols.csv           # قائمة الأسهم
 ├── README.md
 └── requirements.txt
@@ -161,6 +212,9 @@ Porsa/
 | F5 هي الاستراتيجية المرشحة، والـ score القديم بقى للمتابعة بس | F5 الوحيدة اللي عدّت الـ holdout |
 | فترة 2022–2026 "اتحرقت" | أي تعديل جديد لازم يتحكم عليه ببيانات جديدة (paper trading) |
 | الفلوس الفاضية في صندوق نقدي (`idle="mmf"`) | الفايدة في مصر 8–27%، والجولة 4 أثبتت إنها الإضافة الوحيدة المفيدة |
+| الداتابيز على GitHub Release مش في git | 12 MB مضغوطة كل يوم كانت هتكبّر الريبو بسرعة |
+| المحفظة الورقية سجل لقدام ميتعادش حسابه | عشان منضحكش على نفسنا لو البيانات اتعدلت |
+| التشغيل 13:30 UTC | بعد الإقفال صيف وشتا |
 | جدول فايدة البنك المركزي متكتب بإيدي في config.py | راجعه وحدّثه (آخر قيمة 21% من أكتوبر 2025، ومفترض إنها مستمرة) |
 
 ## مشاكل معروفة
@@ -173,9 +227,8 @@ Porsa/
 - 2015 فيها صفقة واحدة بس (المؤشرات محتاجة سنة تسخين)، فالتطوير عمليًا 2016–2021.
 
 ## الخطوة الجاية
-**الاستراتيجية المرشحة: `F5_mmf`** (قواعد F5 فوق، والفلوس الفاضية في صندوق نقدي).
-
-1. **أنصح نوقف البحث عن فلاتر جديدة**: الجولة 4 جربت 10 أفكار منطقية وولا واحدة حسّنت، وكل تجربة زيادة بتقلل الثقة في النتيجة.
-2. الاختبار الحقيقي اللي فاضل: paper trading لقدام على F5_mmf (المرحلة 4 لما تقرر تبدأها).
-3. قبل أي فلوس حقيقية: اتأكد من جدول فايدة البنك المركزي في `config.py`، ومن إن عندك صندوق نقدي تقدر تسحب منه بسرعة.
-4. المرحلة 5 (ML) لسه مؤجلة.
+1. أحمد يعمل بوت تليجرام ويضيف الـ secrets (الخطوات في README).
+2. نسيب الـ paper trading يشتغل 3–6 شهور من غير ما نغيّر القواعد. الحكم: متوسط الصفقة بعد التكاليف وقيمة الحساب مقارنة بـ EGX30 والصندوق النقدي.
+3. لو جرّبت صفقات حقيقية من ثاندر: سجّل سعر التنفيذ عشان نقارنه بسعر الفتح ونظبط الانزلاق.
+4. راجع فايدة البنك المركزي في `config.py` بعد كل اجتماع.
+5. المرحلة 6 (لوحة التحكم PWA) شغالة بالتوازي وبتقرا `docs/data/latest.json`. المرحلة 5 (ML) لسه مؤجلة.
