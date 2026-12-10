@@ -43,13 +43,30 @@ class Rules:
     max_weight: float = 0.25         # sizing=risk: cap per position
     max_gap: float = 0.05            # skip the buy if the open is > 5% above the signal close
     slip_mult: float = 1.0           # stress test: multiply slippage
+    idle: str = "cash"               # what uninvested money does: cash (0%) | mmf | egx30
 
     def label(self) -> str:
         parts = [f"slots={self.slots}", f"stop={self.stop_atr}", f"trail={self.trail_atr}",
                  f"tgt={self.target_atr}", f"hold={self.max_hold}", f"size={self.sizing}"]
         if self.sizing == "risk":
             parts.append(f"risk={self.risk_pct}")
+        if self.idle != "cash":
+            parts.append(f"idle={self.idle}")
         return " ".join(parts)
+
+
+IDLE_SWITCH_COST = 0.005   # idle=egx30: cost of selling/buying the index fund per EGP moved
+
+
+def cash_rate_daily(dates: pd.DatetimeIndex) -> np.ndarray:
+    """Daily return of a money market fund: (CBE deposit rate - spread) / 365
+    per calendar day elapsed."""
+    ch = pd.Series({pd.Timestamp(d): r for d, r in config.CBE_DEPOSIT_RATE}).sort_index()
+    rate = ch.reindex(ch.index.union(dates)).ffill().reindex(dates).bfill().to_numpy()
+    gap = np.diff(dates.values).astype("timedelta64[D]").astype(float)
+    out = np.zeros(len(dates))
+    out[1:] = np.maximum(rate[1:] - config.CASH_SPREAD, 0) / 100 * gap / 365
+    return out
 
 
 @dataclass
@@ -69,7 +86,8 @@ class Result:
     info: dict = field(default_factory=dict)
 
 
-def simulate(p: Panel, sig: Signals, rules: Rules) -> Result:
+def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None = None) -> Result:
+    """idle_index: price series of the index fund (needed when rules.idle == "egx30")."""
     O, H, L, C = (x.to_numpy(float) for x in (p.open, p.high, p.low, p.close))
     CF, V, A = p.close_ff.to_numpy(float), p.volume.to_numpy(float), p.atr.to_numpy(float)
     VM, LR = p.value_med.to_numpy(float), p.liq_rank.to_numpy(float)
@@ -86,6 +104,16 @@ def simulate(p: Panel, sig: Signals, rules: Rules) -> Result:
     n, m = C.shape
     unlimited = rules.slots is None
 
+    if rules.idle == "mmf":
+        idle_ret = cash_rate_daily(dates)
+    elif rules.idle == "egx30":
+        if idle_index is None:
+            raise ValueError("idle='egx30' needs idle_index")
+        idle_ret = idle_index.reindex(dates).ffill().bfill().pct_change().fillna(0.0).to_numpy()
+    else:
+        idle_ret = np.zeros(n)
+    switch_cost = IDLE_SWITCH_COST if rules.idle == "egx30" else 0.0
+
     cash = START_EQUITY
     pos: dict[int, dict] = {}
     trades: list[dict] = []
@@ -100,6 +128,7 @@ def simulate(p: Panel, sig: Signals, rules: Rules) -> Result:
         proceeds = ps["shares"] * sell_px
         cost = float(_side_cost(np.float64(proceeds)))
         cash += proceeds - cost
+        cash -= switch_cost * proceeds          # money goes back into the index fund
         paid = ps["alloc"] + ps["buy_cost"]
         trades.append({
             "symbol": syms[j], "signal_date": dates[ps["sig_i"]], "entry_date": dates[ps["i"]],
@@ -109,6 +138,8 @@ def simulate(p: Panel, sig: Signals, rules: Rules) -> Result:
         })
 
     for i in range(1, n):
+        if not unlimited and cash > 0:
+            cash *= 1 + idle_ret[i]             # idle money earns overnight
         o, h, l, c, v = O[i], H[i], L[i], C[i], V[i]
         pc = CF[i - 1]
         tradable = (v > 0) & ~np.isnan(o)
@@ -165,7 +196,7 @@ def simulate(p: Panel, sig: Signals, rules: Rules) -> Result:
                         if alloc < MIN_ORDER_EGP:
                             continue
                     buy_cost = float(_side_cost(np.float64(alloc)))
-                    cash -= alloc + buy_cost
+                    cash -= alloc + buy_cost + switch_cost * alloc
                     pos[j] = {"i": i, "sig_i": i - 1, "shares": alloc / buy_px, "buy_px": buy_px,
                               "alloc": alloc, "buy_cost": buy_cost, "slip": slip, "stop": stop,
                               "target": target, "hc": o[j], "pending": None}

@@ -31,8 +31,14 @@ def equity_stats(eq: pd.Series, bench: pd.Series, exposure: pd.Series | None = N
     d = eq.pct_change().dropna()
     yearly = yearly_returns(eq, {"bench": b})
     beat = (yearly["strategy"] > yearly["bench"]).sum() if not yearly.empty else 0
+    from .engine import cash_rate_daily
+    rf = pd.Series(cash_rate_daily(eq.index), index=eq.index).reindex(d.index)
+    x = d - rf
     return {"cagr": _cagr(eq), "max_dd": _max_dd(eq),
             "sharpe": d.mean() / d.std() * np.sqrt(250) if d.std() > 0 else np.nan,
+            # Sharpe above what a money market fund paid: the fair yardstick in Egypt,
+            # where cash paid 6-24% a year.
+            "sharpe_rf": x.mean() / d.std() * np.sqrt(250) if d.std() > 0 else np.nan,
             "bench_cagr": _cagr(b), "bench_dd": _max_dd(b), "excess_cagr": _cagr(eq) - _cagr(b),
             "years_beat": f"{beat}/{len(yearly)}",
             "exposure": float(exposure.mean() * 100) if exposure is not None else np.nan}

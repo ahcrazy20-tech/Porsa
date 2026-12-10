@@ -23,18 +23,25 @@ def load(conn) -> dict:
     return {"panel": p, "egx30": egx30, "usdegp": panel.benchmark_series(conn, "USDEGP", p.dates)}
 
 
-def _window(data: dict, stage: str) -> tuple[panel.Panel, pd.Series, pd.Timestamp | None]:
+def _window(data: dict, stage: str, universe: str | None = None
+            ) -> tuple[panel.Panel, pd.Series, pd.Timestamp | None]:
+    """stage: dev (before OOS_START), holdout (OOS_START on, with warm-up
+    bars before it), full (everything). universe: None = all stocks, "A" or
+    "B" = one half of panel.split_symbols."""
     p = data["panel"]
+    if universe:
+        a, b = panel.split_symbols(p.close.columns)
+        p = panel.subset(p, a if universe == "A" else b)
     if stage == "dev":
         p = p.slice(config.OOS_START)
+        return p, data["egx30"].reindex(p.dates), None
+    if stage == "full":
         return p, data["egx30"].reindex(p.dates), None
     start = pd.Timestamp(config.OOS_START)
     first = max(int(np.searchsorted(p.dates, start)) - WARMUP_DAYS, 0)
     keep = p.dates >= p.dates[first]
     cut = lambda df: df.loc[keep]
-    q = panel.Panel(*(cut(getattr(p, f)) for f in
-                      ("open", "high", "low", "close", "close_ff", "volume", "value_med",
-                       "liq_rank", "atr", "no_entry")),
+    q = panel.Panel(*(cut(getattr(p, f)) for f in panel._FIELDS),
                     extra={k: cut(v) for k, v in p.extra.items()})
     return q, data["egx30"].reindex(q.dates), start
 
@@ -48,7 +55,7 @@ def _usd_cagr(s: pd.Series, usd: pd.Series | None) -> float:
 
 
 def run_one(data: dict, exp: dict, stage: str) -> tuple[dict, dict]:
-    p, egx30, start = _window(data, stage)
+    p, egx30, start = _window(data, stage, exp.get("universe"))
     fam = strategies.FAMILIES[exp["family"]]
     params = dict(exp["params"])
     src = params.pop("regime_src", "egx30")
@@ -63,8 +70,8 @@ def run_one(data: dict, exp: dict, stage: str) -> tuple[dict, dict]:
         sig.entry = sig.entry.mul(pd.Series(sig.entry.index >= start, index=sig.entry.index),
                                   axis=0).astype(bool)
     rules = engine.Rules(**exp["rules"])
-    port = engine.simulate(p, sig, rules)
-    allsig = engine.simulate(p, sig, engine.Rules(**{**exp["rules"], "slots": None}))
+    port = engine.simulate(p, sig, rules, idle_index=egx30)
+    allsig = engine.simulate(p, sig, engine.Rules(**{**exp["rules"], "slots": None}), idle_index=egx30)
     eq = port.equity if start is None else port.equity[port.equity.index >= start - pd.Timedelta(days=1)]
     top = exp["params"].get("top", 50)
     ew = panel.market_index(p, top, 63)
@@ -73,7 +80,8 @@ def run_one(data: dict, exp: dict, stage: str) -> tuple[dict, dict]:
     top10_share = r.iloc[:10].sum() / r.sum() if r.sum() > 0 else np.nan
     es = report.equity_stats(eq, egx30, port.exposure.reindex(eq.index))
     es_ew = report.equity_stats(eq, ew)
-    row = {"stage": stage, "id": exp["id"], "family": exp["family"],
+    row = {"stage": stage, "universe": exp.get("universe") or "all", "id": exp["id"],
+           "family": exp["family"],
            "params": json.dumps(exp["params"]), "exits": exp["exits"], "slots": rules.slots,
            "rules": rules.label(), "stress": json.dumps(stress) if stress else "",
            "all_trades": ts.get("trades", 0), "all_avg_ret": ts.get("avg_ret"),
@@ -83,6 +91,8 @@ def run_one(data: dict, exp: dict, stage: str) -> tuple[dict, dict]:
            "top10_share_of_profit": top10_share,
            "port_trades": tp.get("trades", 0), "port_avg_ret": tp.get("avg_ret"),
            "cagr": es["cagr"], "max_dd": es["max_dd"], "sharpe": es["sharpe"],
+           "sharpe_rf": es["sharpe_rf"], "bench_sharpe_rf": report.equity_stats(
+               egx30.reindex(eq.index).ffill().bfill(), egx30)["sharpe_rf"],
            "exposure": es["exposure"],
            "egx30_cagr": es["bench_cagr"], "excess_vs_egx30": es["excess_cagr"],
            "years_beat_egx30": es["years_beat"],
@@ -109,11 +119,12 @@ def run_dev(data: dict, ids: list[str] | None = None) -> pd.DataFrame:
     exps = [e for e in experiments.EXPERIMENTS if not ids or e["id"] in ids]
     rows = []
     for e in exps:
-        row, _ = run_one(data, e, "dev")
+        row, _ = run_one(data, e, e.get("stage", "dev"))
         rows.append(row)
         print(f"{e['id']:>5} {e['family']:<9} all {row['all_trades']:>5} tr avg {row['all_avg_ret']:+6.2f}% | "
               f"port CAGR {row['cagr']:+6.1f}% DD {row['max_dd']:6.1f}% vs EGX30 {row['excess_vs_egx30']:+6.1f} "
-              f"vs EW {row['excess_vs_ew']:+6.1f} beat {row['years_beat_egx30']}", flush=True)
+              f"vs EW {row['excess_vs_ew']:+6.1f} beat {row['years_beat_egx30']} "
+              f"SharpeRF {row['sharpe_rf']:+.2f}", flush=True)
     res = pd.DataFrame(rows)
     _append(OUT_DIR / "dev_log.csv", rows)
     res.round(3).to_csv(OUT_DIR / "dev_latest.csv", index=False)

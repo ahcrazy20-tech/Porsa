@@ -52,6 +52,31 @@ class Panel:
                      extra={k: cut(v) for k, v in self.extra.items()})
 
 
+_FIELDS = ("open", "high", "low", "close", "close_ff", "volume", "value_med",
+           "liq_rank", "atr", "no_entry")
+
+
+def subset(p: Panel, symbols: list[str]) -> Panel:
+    """Panel with only these stocks. Liquidity ranks are recomputed inside
+    the subset, so 'top 25' means the 25 most liquid of these stocks."""
+    cols = [s for s in p.close.columns if s in set(symbols)]
+    q = Panel(*(getattr(p, f)[cols] for f in _FIELDS),
+              extra={k: v[cols] for k, v in p.extra.items()})
+    q.liq_rank = q.value_med.rank(axis=1, ascending=False, method="first")
+    return q
+
+
+def split_symbols(symbols, seed: str = "porsa-3b") -> tuple[list[str], list[str]]:
+    """Fixed random split of the stocks into two halves (A, B) by a hash of
+    the ticker. Same split every time, independent of prices."""
+    import hashlib
+    a, b = [], []
+    for s in sorted(symbols):
+        h = int(hashlib.md5(f"{seed}:{s}".encode()).hexdigest(), 16)
+        (a if h % 2 == 0 else b).append(s)
+    return a, b
+
+
 def _spike_days(closes: np.ndarray, start: int) -> range:
     """Bars from a spike day until the price is back (within tolerance)."""
     prev = closes[start - 1]

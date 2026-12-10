@@ -127,7 +127,68 @@ def round3(prev: list[dict]) -> list[dict]:
 
 
 _R12 = round1() + round2()
-EXPERIMENTS = _R12 + round3(_R12)
+
+# ---------------------------------------------------------------------------
+# ROUND 4 (written 2026-12-10, after the 2022-2026 holdout was opened once).
+#
+# Problem: 2022-2026 has been seen, so it can no longer judge new ideas.
+# Protocol, fixed here BEFORE any round 4 run:
+#  1. Stocks are split once into halves A and B by a hash of the ticker
+#     (panel.split_symbols). Universe = 25 most liquid stocks of the half
+#     (about the same depth as top 50 of all stocks).
+#  2. Ideas are screened on half A, 2015-2021 only (stage "dev").
+#     An idea PASSES the screen if, against the R1 baseline (F5 rules + idle
+#     money in a money market fund), Sharpe above cash improves by >= 0.10
+#     and CAGR is not lower.
+#  3. Ideas that pass are confirmed on half B over the WHOLE history
+#     (stage "full"): Sharpe above cash and CAGR must both beat R1 on B too.
+#     Half B stocks were never looked at one by one.
+#  4. Confirmed ideas are combined into one final strategy, which gets: the
+#     deflated Sharpe (all variants ever tried count), a block bootstrap
+#     against EGX30, and the walk-forward (validation.py).
+#  5. Idle money in a money market fund (idle="mmf", CBE rate - 3 points) is
+#     not a tuned setting: it is what a real account can do. It becomes the
+#     default from R1 on. Idle money in EGX30 is tested as an alternative.
+# ---------------------------------------------------------------------------
+
+F5_A = {"n": 55, "vol_min": 0, "top": 25}
+
+
+def _r4(eid, params=None, universe="A", stage="dev", **rules):
+    e = _exp(eid, "breakout", {**F5_A, **(params or {})}, "s2t4h120", **rules)
+    e.update({"universe": universe, "stage": stage})
+    return e
+
+
+def round4_screen() -> list[dict]:
+    return [
+        _r4("R0"),                                          # F5 on half A, idle cash earns 0
+        _r4("R1", idle="mmf"),                              # BASELINE: idle cash in a money market fund
+        _r4("R2", idle="egx30"),                            # idle cash in an EGX30 fund
+        _r4("R3", {"also_high52": True}, idle="mmf"),       # add 52-week-high signals
+        _r4("R4", {"breadth_min": 0.5}, idle="mmf"),        # buy only if >= 50% of stocks above SMA200
+        _r4("R5", {"rs_filter": True}, idle="mmf"),         # stock beat the market over 120 days
+        _r4("R6", {"prio": "riskadj"}, idle="mmf"),         # slot priority: return / volatility
+        _r4("R7", idle="mmf", slots=8),                     # more, smaller positions
+        _r4("R8", idle="mmf", slots=3),                     # fewer, bigger positions
+        _r4("R9", idle="mmf", slots=10, sizing="risk", risk_pct=1.0, max_weight=0.2),
+    ]
+
+
+# Filled in after the round 4 screen, before any half-B run.
+R4_PASSED: list[str] = []
+
+
+def round4_confirm() -> list[dict]:
+    base = {e["id"]: e for e in round4_screen()}
+    out = []
+    for eid in ["R1"] + R4_PASSED:
+        e = {**base[eid], "id": f"{eid}_B", "universe": "B", "stage": "full"}
+        out.append(e)
+    return out
+
+
+EXPERIMENTS = _R12 + round3(_R12) + round4_screen() + round4_confirm()
 
 # Frozen before the holdout is opened (2026-12-10, after rounds 1-3 on
 # 2015-2021 only). Only these may run on 2022+.

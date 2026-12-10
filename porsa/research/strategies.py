@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .engine import Signals
-from .panel import Panel
+from .panel import Panel, market_index
 
 MIN_VALUE_EGP = 1_000_000     # absolute floor on median daily value
 
@@ -60,18 +60,50 @@ def score(p: Panel, mkt, s_min=55, rr_min=1.5, top=50, levels=True, regime_ma=No
 
 # ---------- 2. breakout to an N-day high ----------
 
+def breadth(p: Panel, top: int = 100) -> pd.Series:
+    """Share of the `top` most liquid stocks that close above their SMA200.
+    A market-health measure built from our own stocks (EGX30 is dominated
+    by a few big banks and missed the 2019-2021 mid-cap rally)."""
+    members = p.liq_rank <= top
+    above = (p.close_ff > p.extra["sma200"]) & p.extra["sma200"].notna()
+    cnt = (members & p.extra["sma200"].notna()).sum(axis=1)
+    return ((above & members).sum(axis=1) / cnt.replace(0, np.nan)).fillna(0.0)
+
+
+def _priority(p: Panel, kind: str) -> pd.DataFrame:
+    r = _ret(p, 120)
+    if kind == "riskadj":            # return per unit of volatility
+        vol = p.close_ff.pct_change(fill_method=None).rolling(120, min_periods=60).std()
+        return r / vol
+    return r
+
+
 def breakout(p: Panel, mkt, n=55, vol_min=1.5, top=50, trend=True, exit_ma=None,
-             regime_ma=None, regime_exit=False) -> Signals:
+             regime_ma=None, regime_exit=False, breadth_min=None, rs_filter=False,
+             prio="ret120", also_high52=False) -> Signals:
+    """Close above the highest high of the previous n days, in an uptrend.
+    Round 4 options: breadth_min (market breadth gate), rs_filter (stock
+    beat the market over 120 days), prio (slot priority), also_high52 (also
+    take the first close at a 52-week high with top-20% momentum)."""
     x = p.extra
     prior_high = p.high.shift(1).rolling(n, min_periods=n).max()
-    entry = (p.close > prior_high) & liquid(p, top)
+    liq = liquid(p, top)
+    entry = (p.close > prior_high) & liq
     if vol_min:
         entry &= x["vol_ratio"] >= vol_min
     if trend:
         entry &= _uptrend(p)
+    if also_high52:
+        entry |= high52(p, mkt, top=top).entry
+    if rs_filter:
+        m = market_index(p, top)
+        entry &= _ret(p, 120).sub(m / m.shift(120) - 1, axis=0) > 0
+    if breadth_min:
+        ok = breadth(p) >= breadth_min
+        entry = entry.mul(ok, axis=0).astype(bool)
     ex = (p.close < x[f"sma{exit_ma}"]) if exit_ma else None
     entry, ex = _apply_regime(entry, ex, regime(mkt, regime_ma), regime_exit)
-    return Signals(entry=entry, priority=_ret(p, 120), exit=ex)
+    return Signals(entry=entry, priority=_priority(p, prio), exit=ex)
 
 
 # ---------- 3. near the 52-week high + strong relative strength ----------
