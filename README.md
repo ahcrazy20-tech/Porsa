@@ -2,7 +2,7 @@
 
 برنامج بيحلل أسهم البورصة المصرية (EGX) كل يوم بعد الإقفال، وبيطلّع احتمالات للمضاربة القصيرة. ده مش وعد بأرباح.
 
-**المرحلة الحالية: 1.** سحب الأسعار اليومية لكل الأسهم، وتخزينها، وتحديثها كل يوم.
+**المرحلة الحالية: 2.** المؤشرات الفنية ونظام الـ score. (المرحلة 1: سحب الأسعار وتخزينها وتحديثها كل يوم، خلصت.)
 
 ## هيكل الملفات
 
@@ -15,9 +15,13 @@ porsa/
 │   │   └── tradingview.py     # tvdatafeed implementation
 │   ├── storage.py             # SQLite tables + read/write
 │   ├── pipeline.py            # full download + daily incremental update
-│   ├── quality.py             # data quality checks
+│   ├── quality.py             # data quality checks + load_clean_prices
+│   ├── indicators.py          # RSI, MACD, MAs, ATR, volume, support/resistance
+│   ├── scoring.py             # score 0-100, target, stop, R:R, filters
 │   └── cli.py                 # commands you run
 ├── tests/                     # tests with fake data (no internet)
+├── reports/
+│   └── latest_scores.csv      # result of the last `analyze` (opens as a table on GitHub)
 ├── data/
 │   ├── porsa.db               # the database (created on first run)
 │   └── symbols.csv            # saved list of EGX stocks
@@ -62,7 +66,7 @@ porsa/
    ```powershell
    python -m pytest -q
    ```
-   المفروض تشوف `9 passed`.
+   المفروض تشوف `26 passed`.
 
 > كل مرة تفتح PowerShell جديد، ادخل على فولدر `Porsa` وشغّل `.\.venv\Scripts\Activate.ps1` الأول.
 
@@ -90,6 +94,7 @@ python -m porsa.cli update
 | `python -m porsa.cli symbols` | بيحدّث قائمة الأسهم المسجلة |
 | `python -m porsa.cli check` | تقرير جودة البيانات |
 | `python -m porsa.cli status` | بيعرض اللي متخزن في الداتابيز |
+| `python -m porsa.cli analyze` | بيحسب المؤشرات والـ score لكل الأسهم ويطلّع الترشيحات |
 
 لو عندك حساب TradingView، ممكن تضيف بياناته عشان الحدود تبقى أقل. البيانات دي بتتحط في متغيرات البيئة، **مش جوه الكود**:
 ```powershell
@@ -115,6 +120,28 @@ $env:TV_USERNAME="your_user"; $env:TV_PASSWORD="your_pass"
 | `short_history` | تاريخ السهم أقل من 120 يوم، وده ميكفيش للتحليل |
 
 النتايج بتتحفظ في جدول `data_issues`. في المرحلة 2 هنستبعد الأسهم اللي عليها مشاكل من الترشيحات.
+
+## التحليل والـ score (`analyze`)
+
+من الموبايل: Actions ← **EGX data (manual)** ← Run workflow ← اختار `analyze`. النتيجة بتظهر في **Summary**، والجدول الكامل بيتحفظ في `reports/latest_scores.csv` (افتحه من الريبو وهيظهرلك كجدول).
+
+التحليل بيستخدم بس الأسعار اللي بعد آخر قفزة مشبوهة في كل سهم (`load_clean_prices`).
+
+**الـ score (من 0 لـ 100):**
+| الجزء | النقط | بيقيس إيه |
+|---|---|---|
+| trend | 30 | السعر فوق متوسط 20 و 50، ومتوسط 50 طالع وفوق متوسط 200 |
+| momentum | 20 | RSI ما بين 50 و 65 أحسن حاجة. فوق 70 دخول متأخر، وتحت 40 السهم ضعيف |
+| macd | 20 | الـ histogram موجب وبيزيد، أو فيه تقاطع إيجابي جديد |
+| volume | 15 | يوم طالع بحجم أعلى من المتوسط = شراء. ويوم نازل بحجم عالي = بيع (صفر) |
+| setup | 15 | نسبة العائد للمخاطرة (R:R)، وفيه خصم لو السعر بعيد قوي عن متوسط 20 |
+
+- **وقف الخسارة:** تحت أقرب دعم بنص ATR، بس مش أقرب من 1 ATR ولا أبعد من 3 ATR.
+- **الهدف:** أقرب مقاومة، وأقصاه 4 ATR. ولو السهم عند قمة جديدة ومفيش مقاومة، بيبقى 3 ATR.
+- **الترشيح:** `strong` لو الـ score من 70 وطالع، و `watch` لو من 55، **وبشرط إن R:R يبقى 1.5 أو أكتر**.
+- **بيتستبعد من الترشيحات:** السهم اللي سيولته ضعيفة (أقل من مليون جنيه في اليوم، وتقدر تلغي الشرط ده من `EXCLUDE_ILLIQUID` في `config.py`)، والسهم اللي تاريخه النضيف أقل من 120 يوم، والسهم الموقوف.
+
+كل الأرقام دي موجودة في `config.py` وتقدر تغيّرها. **ودي أوزان لسه متجرّبتش**: الـ backtest في المرحلة 3 هو اللي هيقول هي بتكسب ولا لأ.
 
 ## تحذيرات بصراحة
 
