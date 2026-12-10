@@ -5,6 +5,7 @@
     python -m porsa.cli update               # daily update (run after market close)
     python -m porsa.cli check                # data quality report
     python -m porsa.cli status               # what is in the database
+    python -m porsa.cli analyze              # indicators + score for all stocks
 
 Add --symbols COMI ETEL to work on a few stocks only (good for testing).
 """
@@ -14,7 +15,7 @@ import argparse
 import logging
 import sys
 
-from . import config, pipeline, quality, storage
+from . import config, pipeline, quality, scoring, storage
 from .providers import ProviderError, get_provider
 
 
@@ -47,6 +48,44 @@ def _print_issues(issues) -> None:
     print("\nIlliquid stocks:", len(illiquid), "(full list in table data_issues)")
 
 
+REPORT_COLS = ["symbol", "name", "signal", "score", "close", "target", "stop",
+               "target_pct", "stop_pct", "rr", "trend", "momentum", "macd", "volume",
+               "setup", "rsi", "atr_pct", "vol_ratio", "support", "resistance",
+               "target_basis", "value_m_egp", "bars", "date", "excluded"]
+
+
+def _analyze(conn, symbols, top: int) -> None:
+    result = scoring.analyze_all(conn, symbols)
+    if "score" not in result:
+        print("No stock has enough data to score.")
+        return
+    result = result.reindex(columns=REPORT_COLS).round(2)
+    config.REPORTS_DIR.mkdir(exist_ok=True)
+    path = config.REPORTS_DIR / "latest_scores.csv"
+    result.to_csv(path, index=False)
+
+    pickable = result[result["excluded"] == ""]
+    show = ["symbol", "score", "close", "target", "stop", "target_pct", "stop_pct", "rr", "rsi"]
+    print(f"=== Analysis for {pickable['date'].max()} ===")
+    print(f"scored: {result['score'].notna().sum()}   pickable: {len(pickable)}   "
+          f"excluded: {len(result) - len(pickable)}")
+    print(result.loc[result["excluded"] != "", "excluded"].value_counts().to_string())
+
+    picks = pickable[pickable["signal"] != ""]
+    print(f"\n=== Picks (score >= {config.SCORE_WATCH} and R:R >= {config.MIN_RR}): {len(picks)} ===")
+    print(picks[["signal"] + show].to_string(index=False) if not picks.empty else "None today.")
+
+    waiting = pickable[(pickable["signal"] == "") & (pickable["score"] >= config.SCORE_WATCH)]
+    print(f"\n=== Good chart but weak R:R (wait for a pullback or a breakout): {len(waiting)} ===")
+    if not waiting.empty:
+        print(waiting[show].head(top).to_string(index=False))
+
+    print(f"\n=== Top {top} pickable by score ===")
+    print(pickable[show].head(top).to_string(index=False))
+    print(f"\nFull table: {path.relative_to(config.ROOT_DIR)}")
+    print("Scores are NOT backtested yet (phase 3). Treat them as a watchlist, not buy orders.")
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
@@ -57,7 +96,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
-    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status"])
+    parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze"])
+    parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
     parser.add_argument("--symbols", nargs="+", help="only these tickers, e.g. COMI ETEL")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
@@ -77,6 +117,10 @@ def _main(argv: list[str] | None = None) -> int:
         print(f"database: {config.DB_PATH} ({size_mb:.1f} MB)")
         print(f"active symbols: {n_sym}\nprice rows: {n_rows} ({first} -> {last})")
         print(f"symbols with fetch errors: {errors}\nopen data issues: {issues}")
+        return 0
+
+    if args.command == "analyze":
+        _analyze(conn, symbols, args.top)
         return 0
 
     if args.command == "check":
