@@ -1,15 +1,16 @@
 # Phase 3b strategy research. Actions tab -> "Strategy research (manual)" -> Run workflow.
 #   dev      = all experiments on 2015-2021 (safe to run any time)
 #   holdout  = the frozen finalists on 2022+ (the "exam": every run is logged)
+#   validate = round 4 checks of the final strategy (deflated Sharpe, bootstrap, walk-forward)
 name: Strategy research (manual)
 
 on:
   workflow_dispatch:
     inputs:
       stage:
-        description: "dev (2015-2021) or holdout (2022+, finalists only)"
+        description: "dev (2015-2021), holdout (2022+, finalists only) or validate (round 4 checks)"
         type: choice
-        options: [dev, holdout]
+        options: [dev, holdout, validate]
         default: dev
 
 permissions:

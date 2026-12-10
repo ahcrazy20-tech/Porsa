@@ -93,3 +93,27 @@ def test_breakout_signal_has_no_look_ahead():
                 "vol_ratio": p2.close * 0 + 1}
     b = strategies.breakout(p2, mkt, n=20, vol_min=0).entry
     assert a.iloc[:250].equals(b.iloc[:250])
+
+
+def test_split_is_fixed_and_complete():
+    syms = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]
+    a, b = panel.split_symbols(syms)
+    assert sorted(a + b) == syms and not set(a) & set(b)
+    assert (a, b) == panel.split_symbols(list(reversed(syms)))
+
+
+def test_money_market_cash_grows_at_cbe_rate_minus_spread():
+    dates = pd.DatetimeIndex(["2024-06-02", "2024-06-03"])     # one calendar day
+    r = engine.cash_rate_daily(dates)
+    assert r[0] == 0
+    assert r[1] == pytest.approx((27.25 - config.CASH_SPREAD) / 100 / 365)
+
+
+def test_idle_cash_earns_only_when_not_invested():
+    c = [10.0] * 5
+    p = make_panel(o=c, h=c, l=c, c=c)
+    none = engine.Signals(entry=pd.DataFrame(False, index=p.dates, columns=p.close.columns),
+                          priority=pd.DataFrame(0.0, index=p.dates, columns=p.close.columns))
+    flat = engine.simulate(p, none, engine.Rules(slots=5, idle="cash")).equity
+    mmf = engine.simulate(p, none, engine.Rules(slots=5, idle="mmf")).equity
+    assert flat.iloc[-1] == engine.START_EQUITY and mmf.iloc[-1] > engine.START_EQUITY

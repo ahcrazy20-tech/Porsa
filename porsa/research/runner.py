@@ -192,3 +192,51 @@ def slot_luck(data: dict, runs: int = 40, seed: int = 0) -> pd.DataFrame:
     out = pd.DataFrame(rows)
     out.round(2).to_csv(OUT_DIR / "slot_luck.csv", index=False)
     return out
+
+
+FINAL_ID = "F5_mmf"   # F5 rules + idle money in a money market fund (round 4 outcome)
+
+
+def final_experiment() -> dict:
+    base = {e["id"]: e for e in experiments.EXPERIMENTS}["F5"]
+    return {**base, "id": FINAL_ID, "rules": {**base["rules"], "idle": "mmf"}}
+
+
+def run_validation(data: dict) -> dict:
+    """Round 4 checks of the final strategy on ALL stocks, whole history."""
+    from . import validation
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    exp = final_experiment()
+    out = {}
+    rows = []
+    for stage in ("dev", "holdout", "full"):
+        row, det = run_one(data, exp, stage)
+        rows.append(row)
+        out[stage] = det
+    pd.DataFrame(rows).round(3).to_csv(OUT_DIR / "final_strategy.csv", index=False)
+    out["full"]["yearly"].round(1).to_csv(OUT_DIR / "final_yearly.csv")
+
+    # 1) deflated Sharpe: every variant ever tried in development counts
+    log = pd.read_csv(OUT_DIR / "dev_log.csv").drop_duplicates("id", keep="last")
+    trials = log["sharpe"].to_numpy()
+    eq_dev = out["dev"]["equity"]
+    dsr = validation.deflated_sharpe(eq_dev.pct_change().dropna(), trials)
+    # 2) bootstrap vs EGX30, development and whole history
+    boot = {s: validation.block_bootstrap(out[s]["equity"], data["egx30"]) for s in ("dev", "full")}
+    # 3) walk-forward over the fixed candidate grid, all stocks
+    p, egx30, _ = _window(data, "full")
+    wf = validation.walk_forward(p, egx30, idle="mmf")
+    wf["picks"].round(2).to_csv(OUT_DIR / "walk_forward_picks.csv", index=False)
+    wf_eq = wf["equity"]
+    wf_years = report.yearly_returns(wf_eq, {"EGX30": egx30, "F5_mmf": out["full"]["equity"]})
+    wf_years.round(1).to_csv(OUT_DIR / "walk_forward_yearly.csv")
+    summary = {
+        "deflated_sharpe": dsr, "bootstrap_dev": boot["dev"], "bootstrap_full": boot["full"],
+        "walk_forward": {"cagr": report._cagr(wf_eq), "max_dd": report._max_dd(wf_eq),
+                         "egx30_cagr": report._cagr(egx30.reindex(wf_eq.index).ffill()),
+                         "f5_mmf_cagr_same_years": report._cagr(
+                             out["full"]["equity"].reindex(wf_eq.index).ffill())},
+    }
+    flat = [{"check": k, "metric": m, "value": v} for k, d in summary.items() for m, v in d.items()]
+    pd.DataFrame(flat).to_csv(OUT_DIR / "validation_summary.csv", index=False)
+    return {"rows": rows, "summary": summary, "wf_picks": wf["picks"], "wf_years": wf_years}
