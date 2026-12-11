@@ -78,15 +78,16 @@ export async function fetchNews(kind, doc, max = 15, arName = "") {
   if (!canFetchNews()) return [];
   const out = [];
   let lastErr = null, okCount = 0;
-  for (const qq of newsQueries(kind, doc, arName)) {
+  // All queries at once, each with a short timeout, so a slow site can't hold everything up.
+  await Promise.all(newsQueries(kind, doc, arName).map(async (qq) => {
     try {
       const r = await http.request({ url: rssUrl(qq), method: "GET", responseType: "text",
-        headers: { "User-Agent": "Mozilla/5.0 (Android)" }, connectTimeout: 15000, readTimeout: 15000 });
+        headers: { "User-Agent": "Mozilla/5.0 (Android)" }, connectTimeout: 8000, readTimeout: 12000 });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
       out.push(...parseRss(typeof r.data === "string" ? r.data : ""));
       okCount++;
     } catch (e) { lastErr = e; }
-  }
+  }));
   if (!okCount && lastErr) throw lastErr;
   const seen = new Set();
   const rel = kind === "gold" ? out : out.filter((x) => isRelevant(x, doc, arName));

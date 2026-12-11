@@ -9,7 +9,7 @@ async function postJson(url, headers, body) {
   const http = globalThis.window?.Capacitor?.isNativePlatform?.() && globalThis.window?.Capacitor?.Plugins?.CapacitorHttp;
   if (http) {
     const r = await http.request({ url, method: "POST", headers: { "content-type": "application/json", ...headers },
-      data: body, responseType: "json", connectTimeout: 20000, readTimeout: 120000 });
+      data: body, responseType: "json", connectTimeout: 15000, readTimeout: 55000 });
     const j = typeof r.data === "string" ? (() => { try { return JSON.parse(r.data); } catch { return null; } })() : r.data;
     return { status: r.status, j };
   }
@@ -52,6 +52,7 @@ capital changes, analyst views, sector and macro facts that matter. Say clearly 
 export async function groqResearch(key, question) {
   let first = null;
   for (const model of GROQ_SEARCH_MODELS) {
+    const t0 = Date.now();
     const { status, j } = await postJson(URL_, { Authorization: `Bearer ${key}` }, {
       model, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low",
       messages: [{ role: "system", content: RESEARCH_SYSTEM }, { role: "user", content: question }],
@@ -66,6 +67,7 @@ export async function groqResearch(key, question) {
     const e = groqError(status, j);
     first = first || e;
     if (status === 401) break;            // bad key: other models won't help
+    if (Date.now() - t0 > 20000) break;   // slow failure: don't make the user wait twice
   }
   throw first;
 }

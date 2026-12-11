@@ -11,7 +11,7 @@ import {
 import { fetchNews, fetchEvents, canFetchNews } from "./news.js";
 import { testGroq } from "./groq.js";
 import { parseVerdict, loadTrack, saveTrack, addPrediction, summarize, HORIZONS, NEUTRAL_BAND, confBucket } from "./tracker.js";
-import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, canSearch, mdLite } from "./ai.js";
+import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, withTimeout, canSearch, mdLite } from "./ai.js";
 import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
 import { BUILD } from "./version.js";
 
@@ -807,7 +807,7 @@ function searchCard(kind, doc) {
       <div class="btns"><button class="btn ghost" data-tab="settings">الإعدادات</button></div></div>`;
   }
   if (!st.res && !st.busy) html += `<div class="btns"><button class="btn" data-search="${esc(kind)}">ابحث وقولّي رأيك</button></div>`;
-  if (st.busy) html += `<div class="msg assistant muted">بيدوّر في النت… (ممكن ياخد دقيقة)</div>`;
+  if (st.busy) html += `<div class="msg assistant muted">${esc(st.step || "بيدوّر في النت…")} (ممكن ياخد دقيقة أو اتنين)</div>`;
   if (st.err) html += `<div class="banner">${esc(st.err)}</div>`;
   if (st.res) {
     if (st.res.via === "groq") html += `<div class="banner">البحث اتعمل بـ <b>Groq</b> والتحليل بـ Gemini. المصادر تحت.</div>`;
@@ -872,8 +872,8 @@ async function arabicName(doc) {
   const hit = localStorage.getItem(k);
   if (hit) return hit;
   try {
-    const r = (await askAi("Answer with the name only, no other words.",
-      [{ role: "user", text: `What is the Arabic name used in Egyptian financial news for the EGX-listed company "${doc.name}" (ticker ${doc.symbol})? Reply with the Arabic name only.` }]))
+    const r = (await withTimeout(askAi("Answer with the name only, no other words.",
+      [{ role: "user", text: `What is the Arabic name used in Egyptian financial news for the EGX-listed company "${doc.name}" (ticker ${doc.symbol})? Reply with the Arabic name only.` }]), 15000, "name"))
       .split("\n")[0].replace(/[*"«»().]/g, "").replace(/\s+/g, " ").trim();
     if (/[\u0600-\u06FF]/.test(r) && r.length <= 60 && !r.includes("الرد من")) { localStorage.setItem(k, r); return r; }
   } catch { /* no name: English queries only */ }
@@ -887,7 +887,8 @@ async function runSearch(kind) {
   const st = (state.aiSearch[key] = { busy: true });
   render();
   try {
-    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), async () => fetchNews(kind, doc, 15, kind === "gold" ? "" : await arabicName(doc)));
+    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), async () => fetchNews(kind, doc, 15, kind === "gold" ? "" : await arabicName(doc)),
+      (msg) => { st.step = msg; render(); });
     const v = parseVerdict(st.res.text);
     st.res.text = v.text;
     st.res.verdict = v.dir ? { dir: v.dir, conf: v.conf } : null;

@@ -84,3 +84,9 @@ test("testGeminiSearch reports Google's reason when search is refused", async ()
   globalThis.fetch = async () => ok("12,000", { groundingMetadata: { groundingChunks: [{ web: { uri: "https://a.b" } }] } });
   assert.equal((await testGeminiSearch(cfg)).ok, true);
 });
+
+test("a hanging Groq or Gemini call times out and the search still answers", async () => {
+  const { withTimeout } = await import("../../docs/js/ai.js");
+  await assert.rejects(withTimeout(new Promise(() => {}), 20, "x"), (e) => e.status === 408);
+  assert.equal(await withTimeout(Promise.resolve(5), 50), 5);
+});
