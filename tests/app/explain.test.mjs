@@ -52,3 +52,10 @@ test("mdLite escapes html", () => {
   assert.match(h, /<b>bold<\/b>/);
   assert.match(h, /<ul><li>a<\/li><li>b<\/li><\/ul>/);
 });
+
+import { marketText, rsText } from "../../docs/js/explain.js";
+test("market and relative strength texts", () => {
+  assert.match(marketText({ above_sma200: false, dist_pct: -2.1, sma200_rising: true, regime: "mixed" }), /تحت.*متذبذب/);
+  assert.match(rsText({ ret: 18.7, vs_egx30: 26.2, pctile: 98, days: 60 }), /أقوى الأسهم/);
+  assert.equal(marketText(null), "");
+});

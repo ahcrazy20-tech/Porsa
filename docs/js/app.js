@@ -7,9 +7,8 @@ import {
 import { priceChart, rsiChart, rangeChart, scoreBars, wireCharts } from "./charts.js";
 import {
   SCORE_LABELS, rsiText, trendText, macdText, volumeText, atrText, rrText, f5Checklist, rangeText, aiContext, AI_SYSTEM,
-  AI_SEARCH_SYSTEM, searchQuestion,
-} from "./explain.js";
-import { fetchNews } from "./news.js";
+  AI_SEARCH_SYSTEM, searchQuestion, marketText, regimeAr, rsText } from "./explain.js";
+import { fetchNews, fetchEvents, canFetchNews } from "./news.js";
 import { testGroq } from "./groq.js";
 import { parseVerdict, loadTrack, saveTrack, addPrediction, summarize, HORIZONS, NEUTRAL_BAND, confBucket } from "./tracker.js";
 import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, canSearch, mdLite } from "./ai.js";
@@ -110,6 +109,7 @@ function viewToday() {
   const sigs = signals();
   const backupSet = new Set((d.orders?.buy || []).filter((o) => o.backup).map((o) => o.symbol));
   let html = `<h2>ترشيحات بعد إقفال <span class="num">${esc(d.data_date)}</span></h2>
+    ${marketCard()}
     <button class="lrow big" data-tab="compare" style="margin-bottom:10px"><span class="ti">⚖️</span><span><b>قارن 5 استراتيجيات</b><br><span class="small muted">F5 و G6 و C3 ومومنتم وبولينجر: الأرقام الحقيقية وترشيحات كل واحدة</span></span></button>`;
   if (!sigs.length) {
     const yrs = (String(stats()?.period || "").match(/\d{4}/g) || []).map(Number);
@@ -148,6 +148,25 @@ function viewToday() {
   }
   html += statsCard();
   return html;
+}
+
+function marketCard(compact = false) {
+  const m = state.index?.market;
+  if (!m) {
+    if (!state.index && !state.idxTried) { state.idxTried = true; loadIndex().then(() => render()).catch(() => {}); }
+    return "";
+  }
+  const h = m.hist || {}, cur = h[m.regime];
+  const fx = m.usdegp;
+  let html = `<div class="card"><h3>حالة السوق: ${esc(regimeAr(m.regime))}</h3><p class="small">${esc(marketText(m))}
+    ${m.breadth_above200_pct != null ? ` و${fmt(m.breadth_above200_pct, 0)}% من الأسهم فوق متوسط 200 بتاعها.` : ""}</p>`;
+  if (fx) html += `<p class="small">الدولار: <span class="num">${fmt(fx.last, 2)}</span> جنيه (${fx.chg20 > 0 ? "+" : ""}${fmt(fx.chg20, 1)}% في شهر، ${fx.chg250 > 0 ? "+" : ""}${fmt(fx.chg250, 1)}% في سنة). الجنيه لما بيضعف، الأسهم بالجنيه بتميل تطلع اسمياً.</p>`;
+  if (!compact && cur) {
+    html += `<p class="small muted">في الماضي (من 2015)، في الأيام اللي السوق كان فيها ${esc(regimeAr(m.regime))}، نص الأسهم أو أكتر طلعت بعد 20 يوم في ${fmt(cur.pos_share, 0)}% من الأيام (متوسط ${cur.median_20d > 0 ? "+" : ""}${fmt(cur.median_20d, 1)}%).
+      للمقارنة: صاعد ${fmt(h.up?.pos_share, 0)}%، هابط ${fmt(h.down?.pos_share, 0)}%، متذبذب ${fmt(h.mixed?.pos_share, 0)}%.
+      بصراحة: "السوق صاعد" لوحده مش ضمان، والأرقام دي قبل المصاريف.</p>`;
+  }
+  return html + `</div>`;
 }
 
 function statsCard() {
@@ -667,7 +686,10 @@ function viewStockDetail() {
     <dt>الحجم</dt><dd>${esc(volumeText(ind.vol_ratio))}</dd>
     <dt>التذبذب</dt><dd>${esc(atrText(ind.atr_pct))}</dd>
     <dt>سنة</dt><dd>أعلى ${price(ind.high_52w)} · أقل ${price(ind.low_52w)}</dd>
-  </dl></div>`;
+    ${d.rs ? `<dt>القوة النسبية</dt><dd>${esc(rsText(d.rs))}</dd>` : ""}
+  </dl></div>
+  ${marketCard(true)}
+  ${eventsCard(d)}`;
 
   if (d.f5) {
     const items = f5Checklist(d.f5, rules());
@@ -819,9 +841,11 @@ function appView(kind, doc) {
     if (doc.score) parts.push(`التقييم ${fmt(doc.score.total, 0)}/100`);
     if (doc.f5) parts.push(doc.f5.signal ? "استراتيجية الاختراق F5: فيه إشارة شراء" : "استراتيجية الاختراق F5: مفيش إشارة");
     if (doc.levels?.stop) parts.push(`وقف خسارة مقترح ${doc.levels.stop}`);
+    if (doc.rs) parts.push(`القوة النسبية 60 يوم: أقوى من ${doc.rs.pctile}% من الأسهم`);
   }
   const r20 = doc.ranges?.["20"];
   if (r20) parts.push(`حركة 20 يوم تاريخياً بين ${fmt(r20.p10, 0)}% و +${fmt(r20.p90, 0)}%`);
+  if (state.index?.market) parts.push(`حالة السوق: ${regimeAr(state.index.market.regime)}`);
   return parts.join("، ");
 }
 
@@ -1022,6 +1046,32 @@ function viewMore() {
   <div class="card note small"><b>جاي بعد كده:</b> قسم تعلّم (دروس قصيرة عن المؤشرات وإدارة المخاطرة، وتمرين "توقّع الشمعة الجاية" على بيانات حقيقية).</div>`;
 }
 
+// ---------- upcoming events (dividends, results, AGMs, bonus shares) from news headlines ----------
+function eventsCard(d) {
+  if (!canFetchNews()) return "";
+  const st = state.events?.[d.symbol];
+  let html = `<div class="card"><h3>أحداث الشركة (توزيعات، نتايج، جمعيات، أسهم مجانية)</h3>`;
+  if (!st) return html + `<p class="small muted">بيدوّر في أخبار آخر 60 يوم.</p><div class="btns"><button class="btn ghost" data-events="${esc(d.symbol)}">دوّر على الأحداث</button></div></div>`;
+  if (st.busy) return html + `<p class="small muted">بيدوّر…</p></div>`;
+  if (st.err) return html + `<p class="small bad">${esc(st.err)}</p></div>`;
+  if (!st.items.length) return html + `<p class="small">ملقتش أخبار أحداث في آخر 60 يوم.</p></div>`;
+  html += `<ul class="small">${st.items.map((x) => `<li><b>${esc(x.type)}</b> · <span class="ltr">${esc(x.date || "?")}</span> ·
+    <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ul>
+    <p class="small muted">قبل النتايج أو الجمعية أو تاريخ الاستحقاق، السهم ممكن يتحرك جامد في أي اتجاه. لو فيه حدث خلال أيام، فكّر تستنى لما يعدّي. وبعد تاريخ استحقاق الكوبون السعر بينزل بقيمة التوزيع.</p></div>`;
+  return html;
+}
+
+async function runEvents(sym) {
+  const d = state.docs[`stocks/${sym}.json`];
+  if (!d) return;
+  state.events = state.events || {};
+  const st = (state.events[sym] = { busy: true });
+  render();
+  try { st.items = await fetchEvents(d, await arabicName(d)); } catch (e) { st.err = `مقدرتش أجيب الأخبار: ${e.message}`; }
+  st.busy = false;
+  render();
+}
+
 // ---------- tab: AI prediction tracker ----------
 const DIR_AR = { positive: "إيجابي ↑", neutral: "محايد ↔", negative: "سلبي ↓" };
 const pct0 = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -1160,6 +1210,7 @@ document.addEventListener("click", (e) => {
   if (t.dataset.gview) { state.goldView = t.dataset.gview; return render(); }
   if (t.dataset.ai) return runAi(t.dataset.ai);
   if (t.dataset.search) return runSearch(t.dataset.search);
+  if (t.dataset.events) return runEvents(t.dataset.events);
   if (t.dataset.lesson !== undefined) { state.lesson = t.dataset.lesson || null; state.tab = "learn"; render(); return window.scrollTo(0, 0); }
   if (t.id === "upd-check") return runUpdate();
   if (t.id === "upd-allow") { updater()?.allowInstalls(); state.upd = { ...(state.upd || {}), needPerm: false, msg: "بعد ما تفعّلها ارجع ودوس \"حدّث دلوقتي\"." }; return render(); }

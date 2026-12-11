@@ -97,3 +97,21 @@ export async function fetchNews(kind, doc, max = 15, arName = "") {
 export function newsBlock(items) {
   return items.map((x, i) => `${i + 1}. [${x.date || "?"}] ${x.title} (${x.source || "?"})`).join("\n");
 }
+
+// Corporate events in headlines. Returns [{type, title, url, date, source}] newest first.
+export const EVENT_TYPES = [
+  ["توزيعات", /توزيع|كوبون|أرباح نقدية|dividend|coupon/i],
+  ["أسهم مجانية/تجزئة", /مجاني|منحة|تجزئة|bonus share|stock split|split/i],
+  ["نتايج أعمال", /نتائج|نتايج|القوائم المالية|أرباح (?:الربع|النصف|العام|الفترة)|صافي (?:ربح|أرباح)|results|earnings|net profit/i],
+  ["جمعية عمومية", /جمعية|الجمعية العامة|AGM|EGM|general assembly/i],
+  ["زيادة/تخفيض رأس المال", /رأس ?المال|capital increase|rights issue|اكتتاب/i],
+  ["استحواذ/عرض شراء", /استحواذ|عرض شراء|acquisition|tender offer|merger|اندماج/i],
+];
+export function eventType(title) {
+  for (const [name, re] of EVENT_TYPES) if (re.test(title)) return name;
+  return null;
+}
+export async function fetchEvents(doc, arName = "") {
+  const items = await fetchNews("stock", doc, 40, arName);
+  return items.map((x) => ({ ...x, type: eventType(x.title) })).filter((x) => x.type).slice(0, 12);
+}
