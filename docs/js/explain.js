@@ -102,3 +102,22 @@ Use ONLY the numbers given in the JSON context. Never invent prices, news, earni
 Never promise a future price. Talk in scenarios and probabilities: "لو كسر كذا... / لو نزل تحت كذا...", and use the past-move ranges given.
 Be blunt about weak setups and risks. Explain each indicator in one simple line so the user learns.
 End with one line: "ده تعليم وتحليل، مش نصيحة شراء أو بيع."`;
+
+// Independent view: the AI searches the web itself and does NOT get our numbers,
+// so the user can compare two separate opinions.
+export const AI_SEARCH_SYSTEM = `You are an independent market researcher helping a beginner investor in Egypt.
+Search the web yourself (news, EGX disclosures, company results, analyst notes, Arabic and English sources).
+Write in Egyptian Arabic (عامية مصرية), short, with these headings:
+1) الشركة في سطرين  2) آخر الأخبار المهمة (with dates)  3) الأرقام المالية لو لقيتها (with the period)  4) رأيي المستقل للفترة الجاية (أيام لأسابيع): إيجابي / محايد / سلبي، وليه  5) المخاطر.
+Rules: every news item or number must come from a source you found, with its date. If sources are old or few, say so clearly.
+Never promise a price. Give scenarios. Say when you are unsure. Do not repeat generic advice.
+End with: "ده رأي من مصادر عامة، مش نصيحة شراء أو بيع."`;
+
+export function searchQuestion(kind, doc) {
+  if (kind === "gold") {
+    return `اعمل بحث عن الدهب النهارده (${doc.date}): سعر الأونصة العالمي، أهم الأخبار اللي بتحرّكه (الفايدة الأمريكية، الدولار، التوترات)، وسعر الدهب في مصر وسعر الدولار في السوق المصري، وتوقعات البنوك الكبيرة للأسابيع الجاية. وبعدين قولّي رأيك المستقل.`;
+  }
+  return `اعمل بحث عن سهم ${doc.symbol} في البورصة المصرية (EGX) — الشركة: ${doc.name || doc.symbol}.
+دوّر على آخر الأخبار والإفصاحات ونتايج الأعمال وتوزيعات الأرباح وأي زيادة رأس مال أو أسهم مجانية، وآراء المحللين.
+آخر سعر إقفال عندي ${doc.close} جنيه بتاريخ ${doc.date} (ده بس عشان تعرف السهم الصح، متبنيش رأيك عليه). وبعدين قولّي رأيك المستقل.`;
+}

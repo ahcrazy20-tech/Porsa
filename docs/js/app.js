@@ -7,8 +7,10 @@ import {
 import { priceChart, rsiChart, rangeChart, scoreBars, wireCharts } from "./charts.js";
 import {
   SCORE_LABELS, rsiText, trendText, macdText, volumeText, atrText, rrText, f5Checklist, rangeText, aiContext, AI_SYSTEM,
+  AI_SEARCH_SYSTEM, searchQuestion,
 } from "./explain.js";
-import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, mdLite } from "./ai.js";
+import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, canSearch, mdLite } from "./ai.js";
+import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
 import { BUILD } from "./version.js";
 
 const RAW_URL = "https://raw.githubusercontent.com/ahcrazy20-tech/Porsa/main/docs/data/latest.json";
@@ -19,7 +21,7 @@ const LS = { data: "porsa.data", positions: "porsa.positions", closed: "porsa.cl
 
 const state = {
   data: null, source: null, tab: "today", simCapital: null, prefill: null,
-  upd: null,
+  upd: null, aiSearch: {}, lesson: null, glossQ: "",
   index: null, indexErr: false, docs: {}, sym: null, docErr: null, goldErr: false, q: "",
   range: 130, candles: true, goldView: "usd", ai: {}, modelList: {}, aiMsg: null, update: null,
 };
@@ -473,6 +475,35 @@ function chgLine(chg) {
     .filter(([k]) => chg[k] != null).map(([k, l]) => `<span class="chip">${l} ${pct(chg[k])}</span>`).join("")}</div>`;
 }
 
+// ---------- candle patterns ----------
+const patInfo = () => state.docs["patterns.json"]?.names || null;
+function loadPatterns() {           // once per session (a missing file must not loop)
+  if (state.patTried) return;
+  state.patTried = true;
+  loadDoc("patterns.json").then((d) => d && render());
+}
+
+function patStatLine(code) {
+  const st = state.docs["patterns.json"];
+  const r = st?.patterns?.[code]?.["5"], b = st?.baseline?.["5"];
+  if (!r || r.n == null || !b) return "";
+  return `في البورصة المصرية (${fmt(r.n, 0)} مرة): بعد 5 أيام السهم كان طالع في <b>${fmt(r.up_pct, 0)}%</b> من المرات، ومتوسط الحركة ${pct(r.avg_pct)}. أي يوم عادي: ${fmt(b.up_pct, 0)}% و ${pct(b.avg_pct)}.`;
+}
+
+function patternsCard(doc) {
+  const info = patInfo();
+  if (!info || !doc.pat) return "";
+  const bars = doc.bars, last = bars.c.length - 1;
+  const recent = doc.pat.filter(([i, c]) => i >= last - 20 && (c !== "doji" || i === last)).slice(-5).reverse();
+  return `<h2>أنماط الشموع الأخيرة</h2><div class="card">
+    ${recent.length ? recent.map(([i, c]) => `<div class="pat"><div class="row"><b>${esc(info[c].ar)}</b>
+      <span class="tag ${info[c].bullish ? "go" : info[c].bullish === false ? "stop" : ""}">${info[c].bullish ? "إيجابي في الكتب" : info[c].bullish === false ? "سلبي في الكتب" : "محايد"}</span></div>
+      <div class="small muted"><span class="num">${esc(bars.d[i])}</span>${i === last ? " (آخر يوم)" : ""}</div>
+      <div class="small">${patStatLine(c)}</div></div>`).join("")
+      : `<p class="muted small">مفيش أنماط واضحة في آخر 20 يوم.</p>`}
+    <p class="small muted">⚠️ لوحدها الأنماط مبتفرقش كتير عن أي يوم عادي في بياناتنا، وسعر الفتح عندنا تقريبي. <button class="linkbtn" data-lesson="patterns">اعرف أكتر</button></p></div>`;
+}
+
 // ---------- tab: analyse any stock ----------
 function viewStock() {
   if (state.sym) return viewStockDetail();
@@ -536,7 +567,7 @@ function viewStockDetail() {
     <div class="muted small ltr" style="text-align:right">${esc(d.name || "")}</div>
     <div class="muted small">إقفال <span class="num">${esc(d.date)}</span>${d.excluded ? ` · <span class="tag">${esc(exclAr(d.excluded))}</span>` : ""}</div>
     ${chgLine(d.chg)}</div>
-  <div class="card">${rangeButtons()}${priceChart(d.bars, { n: state.range, levels, candles: state.candles })}${rsiChart(d.bars, state.range)}
+  <div class="card">${rangeButtons()}${priceChart(d.bars, { n: state.range, levels, candles: state.candles, pats: d.pat, patInfo: patInfo() })}${rsiChart(d.bars, state.range)}
     <p class="small muted">الخطوط المتقطعة: دعم ومقاومة (قمم وقيعان قريبة)، وهدف ووقف حسب قواعد الـ score. اضغط على الشارت تشوف أي يوم.</p></div>`;
 
   html += `<h2>الخلاصة بالبلدي</h2><div class="card"><dl class="kv1">
@@ -577,6 +608,7 @@ function viewStockDetail() {
       <p class="small">${esc(rangeText(same ? r20.same_trend : r20, 20, d.close))}</p>
       <p class="small muted">${same ? `محسوبة من الأيام اللي كان فيها السهم ${ind.trend === "up" || (d.f5 && d.f5.above_sma200) ? "فوق" : "تحت"} متوسط 200 زي دلوقتي. ` : ""}دي حركة الماضي، مش توقع. ولو الجنيه اتعوّم تاني الأرقام بتتغير.</p></div>`;
   }
+  html += patternsCard(d);
   html += aiCard("stock", d);
   return html;
 }
@@ -609,7 +641,7 @@ function viewGold() {
   <div class="card"><div class="seg">${["usd", "egp"].map((m) => `<button class="${state.goldView === m ? "on" : ""}" data-gview="${m}">${m === "usd" ? "دولار/أونصة" : "عيار 21 بالجنيه"}</button>`).join("")}</div>
     ${rangeButtons()}
     ${state.goldView === "egp" && e ? priceChart({ d: e.d, c: e.gram21_hist }, { n: state.range * 2, candles: false, unit: " ج" })
-      : priceChart(g.bars, { n: state.range * 2, levels, candles: state.candles }) + rsiChart(g.bars, state.range * 2)}
+      : priceChart(g.bars, { n: state.range * 2, levels, candles: state.candles, pats: g.pat, patInfo: patInfo() }) + rsiChart(g.bars, state.range * 2)}
   </div>
   <h2>الخلاصة بالبلدي</h2><div class="card"><dl class="kv1">
     <dt>الاتجاه</dt><dd>${esc(trendText(ind.trend))}</dd>
@@ -648,7 +680,69 @@ function aiCard(kind, doc) {
       <input id="ai-q" placeholder="${kind === "gold" ? "مثلاً: إيه السيناريو لو الدولار ثبت؟" : "مثلاً: الوقف ده مناسب؟"}" ${conv.busy ? "disabled" : ""}>
       <button class="btn" type="submit" ${conv.busy ? "disabled" : ""}>اسأل</button></form>
     <p class="small muted">الـ AI بيشوف الأرقام اللي في الصفحة دي بس. ممكن يغلط، ومش بيعرف الأخبار. ده تعليم مش نصيحة.</p>
-  </div>`;
+  </div>
+  ${searchCard(kind, doc)}`;
+}
+
+function searchCard(kind, doc) {
+  const key = `${kind}:${doc.symbol}:${doc.date}`;
+  const st = state.aiSearch[key] || {};
+  const cfg = loadAi();
+  let html = `<h2>رأي الـ AI المستقل من النت</h2><div class="card" id="ais-box">
+    <p class="small muted">هنا الـ AI <b>مبيشوفش</b> أرقام التطبيق: بيدوّر في الأخبار والإفصاحات ويكوّن رأيه لوحده، عشان تقارن رأيين منفصلين.</p>`;
+  if (!canSearch(cfg)) {
+    return html + `<p class="small">البحث شغال مع Gemini أو Claude. ${aiReady(cfg) ? "غيّر المزوّد من الإعدادات." : ""}</p>
+      <div class="btns"><button class="btn ghost" data-tab="settings">الإعدادات</button></div></div>`;
+  }
+  if (!st.res && !st.busy) html += `<div class="btns"><button class="btn" data-search="${esc(kind)}">ابحث وقولّي رأيك</button></div>`;
+  if (st.busy) html += `<div class="msg assistant muted">بيدوّر في النت… (ممكن ياخد دقيقة)</div>`;
+  if (st.err) html += `<div class="banner">${esc(st.err)}</div>`;
+  if (st.res) {
+    html += `<div class="msg assistant">${mdLite(st.res.text)}</div>`;
+    if (st.res.sources.length) {
+      html += `<h4>المصادر</h4><ol class="small src">${st.res.sources.map((x) =>
+        `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ol>`;
+    } else html += `<p class="small bad">مفيش مصادر راجعة: خد الرأي ده بحذر.</p>`;
+    if (st.res.searchHtml) {
+      html += `<iframe class="gsearch" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="${esc(st.res.searchHtml)}"></iframe>`;
+    }
+    html += compareBox(kind, doc);
+    html += `<div class="btns"><button class="btn ghost" data-search="${esc(kind)}">ابحث تاني</button></div>`;
+  }
+  return html + `</div>`;
+}
+
+// The app's own reading next to the AI's view, so the two can be compared.
+function compareBox(kind, doc) {
+  const ind = doc.ind || {};
+  const rows = [
+    ["الاتجاه (أرقام التطبيق)", trendText(ind.trend)],
+    ["RSI", `${fmt(ind.rsi, 0)}: ${rsiText(ind.rsi)}`],
+  ];
+  if (kind === "stock") {
+    if (doc.score) rows.push(["الـ score", `${fmt(doc.score.total, 0)}/100 (لوحده ملوش ميزة بعد المصاريف)`]);
+    if (doc.f5) rows.push(["F5", doc.f5.signal ? "فيه إشارة اختراق" : "مفيش إشارة"]);
+  }
+  const r20 = doc.ranges?.["20"];
+  if (r20) rows.push(["حركة 20 يوم في الماضي", `بين ${fmt(r20.p10, 0)}% و +${fmt(r20.p90, 0)}% في 8 من 10 مرات`]);
+  return `<h4>قارن: قراءة التطبيق للأرقام</h4><dl class="kv1 small">${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>
+    <p class="small muted">لو الرأيين مختلفين، ده طبيعي: الأخبار بتقول "إيه اللي حصل"، والأرقام بتقول "السوق عمل إيه". لو الاتنين متفقين، الصورة أوضح، بس برضه مفيش ضمان.</p>`;
+}
+
+async function runSearch(kind) {
+  const doc = kind === "gold" ? state.docs["gold.json"] : state.docs[`stocks/${state.sym}.json`];
+  if (!doc) return;
+  const key = `${kind}:${doc.symbol}:${doc.date}`;
+  const st = (state.aiSearch[key] = { busy: true });
+  render();
+  try {
+    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc));
+  } catch (e) {
+    st.err = `حصلت مشكلة: ${e.message}`;
+  }
+  st.busy = false;
+  render();
+  document.getElementById("ais-box")?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
 async function runAi(kind, question) {
@@ -726,6 +820,47 @@ function appInfo() {
     لو الزرار مش شغال: <a href="${APK_URL}" target="_blank" rel="noopener">نزّل الـ APK من هنا</a> وثبّته فوقه.</p></div>`;
 }
 
+// ---------- tab: learn ----------
+function viewLearn() {
+  if (state.lesson) return viewLesson(state.lesson);
+  const q = state.glossQ.trim();
+  const terms = GLOSSARY.filter(([t, d]) => !q || t.includes(q) || d.includes(q) || t.toLowerCase().includes(q.toLowerCase()));
+  return `<h2>تعلّم</h2>
+  <div class="list">${LESSONS.map((l, k) => `<button class="lrow big" data-lesson="${l.id}"><span class="ti">${l.icon}</span>
+    <span><b>${k + 1}. ${esc(l.title)}</b></span></button>`).join("")}</div>
+  <h2>قاموس المصطلحات</h2>
+  <div class="card"><input id="gq" placeholder="دوّر على كلمة… (مثلاً: دعم، RSI)" value="${esc(state.glossQ)}">
+    <dl class="gl" id="gl">${glossList(terms)}</dl></div>`;
+}
+
+const glossList = (terms) => terms.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join("") || `<p class="muted small">مفيش.</p>`;
+
+function viewLesson(id) {
+  const k = LESSONS.findIndex((l) => l.id === id);
+  const l = LESSONS[k];
+  if (!l) { state.lesson = null; return viewLearn(); }
+  let html = `<div class="btns" style="margin-top:4px"><button class="btn ghost" data-lesson="">→ كل الدروس</button></div>
+    <h2>${l.icon} ${esc(l.title)}</h2><div class="card lesson">${l.body()}</div>`;
+  if (l.patterns) {
+    const info = patInfo();
+    const st = state.docs["patterns.json"];
+    if (!st) loadPatterns();
+    html += Object.entries(PATTERN_INFO).map(([code, p]) => `<div class="card">
+      <div class="row"><h3>${esc(info?.[code]?.ar || code)} <span class="muted small ltr">${esc(info?.[code]?.en || "")}</span></h3></div>
+      ${candleSvg(p.draw)}<p>${esc(p.text)}</p>
+      <p class="small">${patStatLine(code) || (st ? "" : "بيحمّل الإحصائيات…")}</p></div>`).join("");
+    if (st) {
+      html += `<div class="card note small"><b>الخلاصة الصريحة:</b> كل الأنماط قريبة جدًا من "أي يوم عادي" (الفرق نقطة أو اتنين في المية)،
+        والمصاريف لوحدها حوالي 1% في الصفقة. يعني ولا نمط لوحده بيكسب فلوس في البورصة المصرية. مفيدة تفهم بيها نفسية السوق،
+        وأحسن لما تيجي مع اتجاه وحجم ومستوى دعم/مقاومة. ${st.open_equals_prev_close_pct ? `(في آخر سنتين، سعر الفتح في بياناتنا = إقفال امبارح في ${fmt(st.open_equals_prev_close_pct, 0)}% من الأيام.)` : ""}</div>`;
+    }
+  }
+  const prev = LESSONS[k - 1], next = LESSONS[k + 1];
+  html += `<div class="btns">${prev ? `<button class="btn ghost" data-lesson="${prev.id}">← ${esc(prev.title)}</button>` : ""}
+    ${next ? `<button class="btn" data-lesson="${next.id}">الدرس الجاي: ${esc(next.title)}</button>` : ""}</div>`;
+  return html;
+}
+
 // ---------- tab: more ----------
 function viewMore() {
   const item = (tab, icon, title, sub) => `<button class="lrow big" data-tab="${tab}"><span class="ti">${icon}</span><span><b>${title}</b><br><span class="small muted">${sub}</span></span></button>`;
@@ -788,7 +923,7 @@ function viewHelp() {
 }
 
 // ---------- render + events ----------
-const VIEWS = { today: viewToday, stock: viewStock, gold: viewGold, mine: viewMine, more: viewMore,
+const VIEWS = { today: viewToday, stock: viewStock, gold: viewGold, learn: viewLearn, mine: viewMine, more: viewMore,
   sim: viewSim, paper: viewPaper, settings: viewSettings, help: viewHelp };
 const NAV_OF = { sim: "more", paper: "more", settings: "more", help: "more" };
 
@@ -801,11 +936,13 @@ function render() {
 
 function go(tab) {
   if (tab === "stock" && state.tab === "stock") state.sym = null;      // tapping the tab again = back to search
+  if (tab === "learn" && state.tab === "learn") state.lesson = null;
   state.tab = tab;
   state.aiMsg = null;
   render();
   window.scrollTo(0, 0);
   if (tab === "stock" && !state.index) loadIndex().then(() => state.tab === "stock" && render());
+  if ((tab === "stock" || tab === "gold" || tab === "learn") && !state.docs["patterns.json"]) loadPatterns();
   if (tab === "gold" && !state.docs["gold.json"]) {
     loadIndex().then(() => loadDoc("gold.json")).then((g) => { if (!g) state.goldErr = true; if (state.tab === "gold") render(); });
   }
@@ -815,13 +952,15 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.dataset.tab) return go(t.dataset.tab);
-  if (t.id === "refresh") { state.index = null; state.docs = {}; state.indexErr = state.goldErr = false; return init(); }
+  if (t.id === "refresh") { state.index = null; state.docs = {}; state.patTried = false; state.indexErr = state.goldErr = false; return init(); }
   if (t.dataset.open) return openStock(t.dataset.open);
   if (t.dataset.back) { state.sym = null; return go("stock"); }
   if (t.dataset.range) { state.range = +t.dataset.range; return render(); }
   if (t.dataset.candles) { state.candles = t.dataset.candles === "1"; return render(); }
   if (t.dataset.gview) { state.goldView = t.dataset.gview; return render(); }
   if (t.dataset.ai) return runAi(t.dataset.ai);
+  if (t.dataset.search) return runSearch(t.dataset.search);
+  if (t.dataset.lesson !== undefined) { state.lesson = t.dataset.lesson || null; state.tab = "learn"; render(); return window.scrollTo(0, 0); }
   if (t.id === "upd-check") return runUpdate();
   if (t.id === "upd-allow") { updater()?.allowInstalls(); state.upd = { ...(state.upd || {}), needPerm: false, msg: "بعد ما تفعّلها ارجع ودوس \"حدّث دلوقتي\"." }; return render(); }
   if (t.id === "ai-save" || t.id === "ai-test" || t.id === "ai-models" || t.id === "ai-del") return aiSettingsAction(t.id);
@@ -881,6 +1020,12 @@ document.addEventListener("click", (e) => {
 });
 
 document.addEventListener("input", (e) => {
+  if (e.target.id === "gq") {
+    state.glossQ = e.target.value;
+    const q = state.glossQ.trim();
+    $("#gl").innerHTML = glossList(GLOSSARY.filter(([t, d]) => !q || t.includes(q) || d.includes(q) || t.toLowerCase().includes(q.toLowerCase())));
+    return;
+  }
   if (e.target.id === "q") {
     state.q = e.target.value;
     const box = $("#results");

@@ -75,3 +75,33 @@ def test_no_gold_data_is_fine(tmp_path):
     conn = _db(tmp_path, n_stocks=2)
     res = appdata.build(conn, tmp_path / "app")
     assert not res["gold"] and not (tmp_path / "app" / "gold.json").exists()
+
+
+def test_patterns_basic_shapes():
+    from porsa import patterns
+    # hammer after a fall: long lower shadow, small body near the top
+    c = pd.Series([10, 9.8, 9.6, 9.4, 9.2, 9.0, 8.9])
+    o = c.shift().fillna(10.0)
+    h = pd.concat([o, c], axis=1).max(axis=1) + 0.02
+    l = pd.concat([o, c], axis=1).min(axis=1) - 0.02
+    o.iloc[-1], c.iloc[-1], h.iloc[-1], l.iloc[-1] = 8.9, 9.0, 9.02, 8.5
+    r = patterns.detect(o, h, l, c)
+    assert r["hammer"].iloc[-1] and not r["shooting_star"].iloc[-1]
+    # bullish engulfing after a fall
+    o2, c2 = o.copy(), c.copy()
+    o2.iloc[-2], c2.iloc[-2] = 9.2, 9.0           # red
+    o2.iloc[-1], c2.iloc[-1] = 8.95, 9.3          # green, engulfs
+    h2 = pd.concat([o2, c2], axis=1).max(axis=1) + 0.01
+    l2 = pd.concat([o2, c2], axis=1).min(axis=1) - 0.01
+    assert patterns.detect(o2, h2, l2, c2)["bull_engulf"].iloc[-1]
+
+
+def test_pattern_files(tmp_path):
+    conn = _db(tmp_path)
+    out = tmp_path / "app"
+    appdata.build(conn, out)
+    st = json.loads((out / "patterns.json").read_text())
+    assert set(st["patterns"]) == set(__import__("porsa.patterns", fromlist=["x"]).PATTERNS)
+    assert st["baseline"]["5"]["n"] > 0
+    s = json.loads((out / "stocks" / "S1.json").read_text())
+    assert all(0 <= i < len(s["bars"]["c"]) for i, _ in s["pat"])
