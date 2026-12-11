@@ -10,7 +10,8 @@ import {
   AI_SEARCH_SYSTEM, searchQuestion,
 } from "./explain.js";
 import { fetchNews } from "./news.js";
-import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, canSearch, mdLite } from "./ai.js";
+import { testGroq } from "./groq.js";
+import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, canSearch, mdLite } from "./ai.js";
 import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
 import { BUILD } from "./version.js";
 
@@ -766,13 +767,14 @@ function searchCard(kind, doc) {
   if (st.busy) html += `<div class="msg assistant muted">بيدوّر في النت… (ممكن ياخد دقيقة)</div>`;
   if (st.err) html += `<div class="banner">${esc(st.err)}</div>`;
   if (st.res) {
+    if (st.res.via === "groq") html += `<div class="banner">البحث اتعمل بـ <b>Groq</b> والتحليل بـ Gemini. المصادر تحت.</div>`;
     if (st.res.via === "news") html += `<div class="banner">البحث جوه Gemini مش متاح ببلاش على مفتاحك، فالتطبيق جاب <b>آخر الأخبار من Google News</b> بنفسه والـ AI حللها. المصادر تحت.</div>`;
     if (st.res.noSearch) html += `<div class="banner">مقدرتش أجيب أخبار${isNative() ? "" : " (جلب الأخبار شغال في تطبيق الأندرويد بس)"}، فالرأي ده من معلومات الموديل العامة <b>من غير أخبار جديدة</b>.</div>`;
     html += `<div class="msg assistant">${mdLite(st.res.text)}</div>`;
     if (st.res.model) html += `<p class="small muted">الموديل اللي رد: <span class="ltr">${esc(st.res.model)}</span></p>`;
     if (st.res.searchErr || st.res.newsErr) html += `<details class="small muted"><summary>تفاصيل فنية</summary>
       ${st.res.searchErr ? `<div class="ltr">Google Search: ${esc(st.res.searchErr)}</div>` : ""}
-      ${st.res.newsErr ? `<div class="ltr">News: ${esc(st.res.newsErr)}</div>` : ""}</details>`;
+      ${st.res.newsErr ? `<div class="ltr">Search: ${esc(st.res.newsErr)}</div>` : ""}</details>`;
     if (st.res.sources.length) {
       html += `<h4>المصادر</h4><ol class="small src">${st.res.sources.map((x) =>
         `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ol>`;
@@ -817,6 +819,20 @@ function compareBox(kind, doc) {
     <p class="small muted">لو الرأيين مختلفين، ده طبيعي: الأخبار بتقول "إيه اللي حصل"، والأرقام بتقول "السوق عمل إيه". لو الاتنين متفقين، الصورة أوضح، بس برضه مفيش ضمان.</p>`;
 }
 
+// Arabic company name (Egyptian news is in Arabic, our data has English names). Asked once, cached on the phone.
+async function arabicName(doc) {
+  const k = `porsa.arname.${doc.symbol}`;
+  const hit = localStorage.getItem(k);
+  if (hit) return hit;
+  try {
+    const r = (await askAi("Answer with the name only, no other words.",
+      [{ role: "user", text: `What is the Arabic name used in Egyptian financial news for the EGX-listed company "${doc.name}" (ticker ${doc.symbol})? Reply with the Arabic name only.` }]))
+      .split("\n")[0].replace(/[*"«»().]/g, "").replace(/\s+/g, " ").trim();
+    if (/[\u0600-\u06FF]/.test(r) && r.length <= 60 && !r.includes("الرد من")) { localStorage.setItem(k, r); return r; }
+  } catch { /* no name: English queries only */ }
+  return "";
+}
+
 async function runSearch(kind) {
   const doc = kind === "gold" ? state.docs["gold.json"] : state.docs[`stocks/${state.sym}.json`];
   if (!doc) return;
@@ -824,7 +840,7 @@ async function runSearch(kind) {
   const st = (state.aiSearch[key] = { busy: true });
   render();
   try {
-    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), () => fetchNews(kind, doc));
+    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), async () => fetchNews(kind, doc, 15, kind === "gold" ? "" : await arabicName(doc)));
   } catch (e) {
     st.err = `حصلت مشكلة: ${e.message}`;
   }
@@ -878,11 +894,20 @@ function viewSettings() {
     ${p === "gemini" ? `<div class="small muted"><b>تختار أنهي موديل؟</b><ul>
       <li><span class="ltr">gemini-2.5-flash</span>: <b>المجاني اللي بيدوّر في جوجل</b>. ده الافتراضي وأحسن اختيار ببلاش.</li>
       <li>الموديلات اللي فيها <span class="ltr">pro</span> أو الأحدث (3.x): تحليل أعمق، بس البحث بيها محتاج تفعّل الدفع (Billing) في حساب Google AI Studio.</li>
-      <li>لو الموديل اللي اخترته مش متاح مجاناً، التطبيق بيجرّب لوحده موديل مجاني وبيقولك استخدم أنهي.</li></ul></div>` : ""}
+      <li>لو الموديل اللي اخترته مش متاح مجاناً، التطبيق بيجرّب لوحده موديل مجاني وبيقولك استخدم أنهي.</li>
+      <li><b>البحث في جوجل جوه Gemini</b>: جوجل دلوقتي بيطلب تفعيل الدفع (Billing) في المشروع علشان البحث يشتغل، حتى لو هتفضل في الحد المجاني. دوس "جرّب المفتاح" تعرف مفتاحك يقدر يبحث ولا لأ. لو مش متاح، التطبيق بيجيب الأخبار من Google News بداله.</li></ul></div>` : ""}
     <div class="btns"><button class="btn" id="ai-save">احفظ</button><button class="btn ghost" id="ai-test">جرّب المفتاح</button>
       <button class="btn ghost" id="ai-models">هات الموديلات</button><button class="btn danger" id="ai-del">امسح المفتاح</button></div>
-    ${state.aiMsg ? `<p class="small ${state.aiMsg.ok ? "good" : "bad"}">${esc(state.aiMsg.text)}</p>` : ""}
+    ${state.aiMsg ? `<p class="small ${state.aiMsg.ok ? "good" : "bad"}" style="white-space:pre-line">${esc(state.aiMsg.text)}</p>` : ""}
     <p class="small muted">المفتاح بيتحفظ على الموبايل ده بس، وبيروح للشركة اللي اخترتها بس. مش بيترفع على GitHub ولا بيتشارك مع حد. متبعتهوش لحد.</p>
+  </div>
+  <div class="card"><h3>مفتاح Groq للبحث في النت (اختياري، مجاني)</h3>
+    <p class="small muted">لو Gemini مش قادر يبحث في جوجل على مفتاحك، Groq بيدوّر في النت ويجيب الأخبار بمصادرها، وGemini يحللها. لو مفيش مفتاح Groq، التطبيق بيجيب الأخبار من Google News.</p>
+    <label for="groq-key">مفتاح Groq (بيبدأ بـ <span class="ltr">gsk_</span>)</label>
+    <input id="groq-key" class="ltr" type="password" autocomplete="off" value="${esc(cfg.keys.groq || "")}" placeholder="gsk_...">
+    <div class="btns"><button class="btn" id="groq-save">احفظ</button><button class="btn ghost" id="groq-test">جرّب البحث</button><button class="btn danger" id="groq-del">امسح</button></div>
+    ${state.groqMsg ? `<p class="small ${state.groqMsg.ok ? "good" : "bad"}">${esc(state.groqMsg.text)}</p>` : ""}
+    <p class="small muted">تجيب المفتاح من <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>. متبعتوش لحد ولا تكتبه في أي شات.</p>
   </div>
   <div class="card"><h3>إزاي تجيب مفتاح Gemini ببلاش (5 دقايق)</h3><ol>
     <li>افتح <a href="${PROVIDERS.gemini.keyUrl}" target="_blank" rel="noopener">aistudio.google.com/apikey</a> وادخل بحساب Gmail.</li>
@@ -1058,6 +1083,7 @@ document.addEventListener("click", (e) => {
   if (t.id === "upd-check") return runUpdate();
   if (t.id === "upd-allow") { updater()?.allowInstalls(); state.upd = { ...(state.upd || {}), needPerm: false, msg: "بعد ما تفعّلها ارجع ودوس \"حدّث دلوقتي\"." }; return render(); }
   if (t.id === "ai-save" || t.id === "ai-test" || t.id === "ai-models" || t.id === "ai-del") return aiSettingsAction(t.id);
+  if (t.id === "groq-save" || t.id === "groq-test" || t.id === "groq-del") return groqSettingsAction(t.id);
   if (t.dataset.sim) return go("sim");
   if (t.dataset.bought) {
     const s = signals().find((x) => x.symbol === t.dataset.bought);
@@ -1153,6 +1179,21 @@ document.addEventListener("change", (e) => {
   }
 });
 
+async function groqSettingsAction(id) {
+  const cfg = loadAi();
+  if (id === "groq-del") { delete cfg.keys.groq; saveAi(cfg); state.groqMsg = { ok: true, text: "اتمسح." }; return render(); }
+  const k = $("#groq-key").value.trim();
+  if (k) cfg.keys.groq = k;
+  saveAi(cfg);
+  if (id === "groq-save") { state.groqMsg = { ok: true, text: "اتحفظ." }; return render(); }
+  if (!cfg.keys.groq) { state.groqMsg = { ok: false, text: "الزق المفتاح الأول." }; return render(); }
+  state.groqMsg = { ok: true, text: "بيدوّر في النت… (ممكن ياخد نص دقيقة)" };
+  render();
+  const t = await testGroq(cfg.keys.groq);
+  state.groqMsg = t.ok ? { ok: true, text: `البحث شغال ✓ (${t.model}، ${t.n} مصدر)` } : { ok: false, text: `مش شغال: ${t.err}` };
+  render();
+}
+
 async function aiSettingsAction(id) {
   const cfg = loadAi();
   const p = cfg.provider;
@@ -1177,7 +1218,13 @@ async function aiSettingsAction(id) {
       state.aiMsg = { ok: true, text: `لقيت ${state.modelList[p].length} موديل. اختار واحد ودوس احفظ.` };
     } else {
       const r = await askAi("Reply in Egyptian Arabic, one short sentence.", [{ role: "user", text: "قول: المفتاح شغال" }], cfg);
-      state.aiMsg = { ok: true, text: `شغال ✓ (${modelOf(loadAi()) || "auto"}): ${r.slice(0, 80)}` };
+      let text = `المفتاح شغال ✓ (${modelOf(loadAi()) || "auto"}): ${r.slice(0, 80)}`;
+      if (p === "gemini") {
+        const t = await testGeminiSearch(cfg);
+        text += t.ok ? `\nالبحث في جوجل: شغال ✓ (${t.model})`
+          : `\nالبحث في جوجل: مش متاح على المفتاح ده (${t.model}). جوجل بيقول ليه: ${t.err}`;
+      }
+      state.aiMsg = { ok: true, text };
     }
   } catch (err) {
     state.aiMsg = { ok: false, text: `مش شغال: ${err.message}` };

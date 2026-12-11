@@ -1,3 +1,4 @@
+import { groqResearch } from "./groq.js";
 // Optional AI helper. The user pastes his OWN key in Settings; it is stored only on this phone
 // (localStorage) and sent only to the provider he picked. Nothing goes to GitHub.
 const LS_AI = "porsa.ai";
@@ -31,7 +32,10 @@ export function loadAi() {
     return { provider: "gemini", keys: {}, models: {} };
   }
 }
-export function saveAi(cfg) { localStorage.setItem(LS_AI, JSON.stringify(cfg)); }
+export function saveAi(cfg) {
+  localStorage.setItem(LS_AI, JSON.stringify(cfg));
+  localStorage.removeItem("porsa.ai.nogrnd");     // settings changed (new key, billing on…): try Google Search again
+}
 export function aiReady(cfg = loadAi()) { return !!cfg.keys?.[cfg.provider]; }
 export const modelOf = (cfg, p = cfg.provider) => cfg.models?.[p] || PROVIDERS[p].defaultModel;
 
@@ -178,6 +182,21 @@ function markGroundingBlocked(key, err) {
   try { localStorage.setItem(NOGRND, JSON.stringify({ day: today(), k: key.slice(-6), err })); } catch { /* ignore */ }
 }
 
+// Settings check: can this Gemini key use Google Search? Returns {ok, model, err}.
+export async function testGeminiSearch(cfg = loadAi()) {
+  const key = cfg.keys?.gemini, model = modelOf(cfg, "gemini");
+  try {
+    const r = await geminiGenerate(key, model, {
+      contents: [{ role: "user", parts: [{ text: "Search the web: what is the latest EGX30 index close? One short line." }] }],
+      tools: [{ google_search: {} }],
+    });
+    const n = (r.c.groundingMetadata?.groundingChunks || []).length;
+    return { ok: n > 0, model, err: n ? "" : "الموديل رد من غير ما يبحث." };
+  } catch (e) {
+    return { ok: false, model, err: `${e.status || ""} ${(e.raw || e.message || "").slice(0, 220)}`.trim() };
+  }
+}
+
 // getNews: optional async () => [{title, url, source, date}] used when the provider can't search itself.
 export async function askAiWithSearch(system, question, cfg = loadAi(), getNews = null) {
   const p = cfg.provider, key = cfg.keys?.[p];
@@ -200,10 +219,25 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
         markGroundingBlocked(key, searchErr);
       }
     }
-    // Plan B: we fetch the headlines ourselves (Android app) and the model analyzes them.
-    let news = [], newsErr = "";
+    // Plan B: Groq searches the web (if the user added a free Groq key) and Gemini analyzes its notes.
+    let groqErr = "";
+    if (cfg.keys?.groq) {
+      try {
+        const g = await groqResearch(cfg.keys.groq, question.split("\n\nقراءة البرنامج")[0]);
+        const sys = system + "\n\nالبحث اتعمل بأداة تانية (Groq) ورجّع ملاحظات البحث دي بمصادرها. حللها بعقلك: أنهي معلومة مهمة " +
+          "وتأثيرها إيه، واربطها ببعض. متخترعش معلومات مش موجودة فيها، ولو استخدمت معلومات عامة قول ده.";
+        const plainG = { systemInstruction: { parts: [{ text: sys }] },
+          contents: [{ role: "user", parts: [{ text: `${question}\n\nملاحظات البحث (من ${g.model}):\n${g.notes}` }] }] };
+        const r = await tryModels([model, ...GEMINI_PLAIN_FALLBACKS], (m) => geminiGenerate(key, m, plainG));
+        return { text: r.text, sources: g.sources, searchHtml: "", model: `${r.model} + ${g.model}`, via: "groq", searchErr };
+      } catch (e) {
+        groqErr = `${e.status || ""} ${(e.raw || e.message || "").slice(0, 160)}`.trim();
+      }
+    }
+    // Plan C: we fetch the headlines ourselves (Android app) and the model analyzes them.
+    let news = [], newsErr = groqErr ? `Groq: ${groqErr}` : "";
     if (getNews) {
-      try { news = await getNews(); } catch (e) { newsErr = e.message || String(e); }
+      try { news = await getNews(); } catch (e) { newsErr = [newsErr, e.message || String(e)].filter(Boolean).join(" | "); }
     }
     const note = news.length
       ? "\n\nالبحث جوه الموديل مش متاح، فالتطبيق جاب لك عناوين الأخبار دي من Google News (بالتاريخ والمصدر). " +

@@ -74,3 +74,13 @@ test("friendly errors are Arabic", () => {
   assert.match(friendlyError(429, "Resource exhausted"), /الحد/);
   assert.match(friendlyError(401, ""), /المفتاح/);
 });
+
+test("testGeminiSearch reports Google's reason when search is refused", async () => {
+  const { testGeminiSearch } = await import("../../docs/js/ai.js");
+  globalThis.fetch = async () => fail(429, "Grounding requires billing. limit: 0");
+  const t = await testGeminiSearch(cfg);
+  assert.equal(t.ok, false);
+  assert.match(t.err, /429.*billing/);
+  globalThis.fetch = async () => ok("12,000", { groundingMetadata: { groundingChunks: [{ web: { uri: "https://a.b" } }] } });
+  assert.equal((await testGeminiSearch(cfg)).ok, true);
+});
