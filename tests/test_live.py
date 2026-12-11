@@ -102,3 +102,45 @@ def test_report_json_and_message(tmp_path):
     assert all(s["max_entry"] == pytest.approx(s["close"] * 1.05, rel=1e-3) for s in back["signals"])
     msg = telegram.format_report(back)
     assert "Porsa" in msg and len(msg) < 4096
+
+
+def test_paper_stepper_matches_engine_close_fill_with_exit_signal():
+    """G6 portfolio: next-close fills, close-checked stop, exit signal."""
+    p, sig = random_panel(seed=7)
+    cf = p.close_ff
+    sig.exit = (p.close < cf.rolling(30).mean()).fillna(False)
+    rules = engine.Rules(slots=3, stop_atr=2.0, trail_atr=None, max_hold=60, idle="mmf", fill="close")
+    ref = engine.simulate(p, sig, rules)
+    state = paper.new_state(p.dates[0], engine.START_EQUITY, "test")
+    state["pending_buys"] = paper.candidates(p, sig, 0)
+    paper.advance(state, p, sig, rules)
+    got = pd.DataFrame(state["closed"])
+    want = ref.trades[ref.trades["reason"] != "end"]
+    assert len(want) > 20 and (want["reason"] == "exit_signal").any() and (want["reason"] == "stop").any()
+    key = ["symbol", "entry_date", "exit_date"]
+    got["entry_date"], got["exit_date"] = pd.to_datetime(got["entry_date"]), pd.to_datetime(got["exit_date"])
+    a = got.sort_values(key).reset_index(drop=True)
+    b = want.sort_values(key).reset_index(drop=True)
+    assert a[key].equals(b[key])
+    assert a["reason"].tolist() == b["reason"].tolist()
+    np.testing.assert_allclose(a["pnl"], b["pnl"], rtol=1e-9)
+    curve = pd.Series({pd.Timestamp(r["date"]): r["equity"] for r in state["equity_curve"]})
+    np.testing.assert_allclose(curve.to_numpy(), ref.equity.reindex(curve.index).to_numpy(), rtol=1e-9)
+
+
+def test_g6_block_and_message(tmp_path, monkeypatch):
+    from porsa import config
+    p, _ = random_panel()
+    p.extra = {"sma50": p.close_ff.rolling(50).mean(), "sma100": p.close_ff.rolling(100).mean(),
+               "sma200": p.close_ff.rolling(200).mean()}
+    monkeypatch.setattr(config, "PAPER_STATE_G6", tmp_path / "g6.json")
+    egx30 = p.close_ff.mean(axis=1)
+    q = panel.Panel(*(getattr(p, f).iloc[:300] for f in panel._FIELDS), extra={k: v.iloc[:300] for k, v in p.extra.items()})
+    first = daily.run_g6(q, egx30, {})                       # starts the portfolio
+    assert first["today"]["notes"] == ["paper portfolio started"]
+    g = daily.run_g6(p, egx30, {})                           # plays the next 100 days
+    back = json.loads(json.dumps(g, allow_nan=False))
+    assert back["paper"]["start_date"] == str(q.dates[-1].date())
+    assert len(back["paper"]["equity_curve"]) == 101
+    lines = telegram._g6_lines(back, 17.0)
+    assert any("G6" in x for x in lines)
