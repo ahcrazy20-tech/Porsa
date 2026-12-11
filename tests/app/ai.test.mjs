@@ -22,6 +22,27 @@ test("search falls back to a free model on a free-tier 429", async () => {
   assert.deepEqual(calls[0], ["gemini-3.5-flash", true]);
 });
 
+test("when grounding is blocked, the model analyzes headlines we fetched", async () => {
+  globalThis.localStorage = { _d: {}, getItem(k) { return this._d[k] ?? null; }, setItem(k, v) { this._d[k] = String(v); } };
+  let prompt = "", groundCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.tools) { groundCalls++; return fail(429, "Quota exceeded limit: 0"); }
+    prompt = body.contents[0].parts[0].text;
+    return ok("تحليل");
+  };
+  const news = async () => [{ title: "CIB profit up", url: "https://news.google.com/a", source: "Reuters", date: "2026-12-01" }];
+  const r = await askAiWithSearch("sys", "q", cfg, news);
+  assert.equal(r.via, "news");
+  assert.equal(r.sources.length, 1);
+  assert.match(prompt, /CIB profit up/);
+  assert.match(r.searchErr, /429/);
+  const g1 = groundCalls;
+  await askAiWithSearch("sys", "q", cfg, news);       // same day: grounding not retried
+  assert.equal(groundCalls, g1);
+  delete globalThis.localStorage;
+});
+
 test("search answers without search when no model can search, marked noSearch", async () => {
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);

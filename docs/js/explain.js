@@ -118,16 +118,20 @@ Write in Egyptian Arabic (عامية مصرية), clear and concrete, with these
 6) سيناريو التفاؤل وسيناريو التشاؤم: إيه اللي لازم يحصل في كل واحد.
 7) أحداث جاية ممكن تحرّك السهم (نتايج، جمعية عمومية، توزيعات) لو لقيت مواعيدها.
 8) المخاطر، وإيه اللي يخليك تغيّر رأيك.
+9) الحكم النهائي: سطر واحد واضح (مثلاً: "إيجابي بحذر لأسبوعين، ثقة 55%").
+10) مقارنة برأي البرنامج: "متفق" أو "مختلف جزئياً" أو "مختلف" مع قراءة البرنامج اللي في آخر السؤال، وليه في سطرين.
+Form your own view in sections 1-9 BEFORE looking at the app's reading; use it only in section 10.
 Rules: every news item or number must come from a source you found, with its date; if you could not verify something, say so.
 If sources are old or few, lower your confidence and say why. Separate facts from your own judgment ("رأيي:").
 Never promise a price. Do not repeat generic advice. Keep it under ~450 words.
 End with: "ده رأي من مصادر عامة، مش نصيحة شراء أو بيع."`;
 
-export function searchQuestion(kind, doc) {
+export function searchQuestion(kind, doc, appView = "") {
+  const tail = appView ? `\n\nقراءة البرنامج (للمقارنة في الآخر بس): ${appView}` : "";
   if (kind === "gold") {
-    return `اعمل بحث عن الدهب النهارده (${doc.date}): سعر الأونصة العالمي، أهم الأخبار اللي بتحرّكه (الفايدة الأمريكية، الدولار، التوترات)، وسعر الدهب في مصر وسعر الدولار في السوق المصري، وتوقعات البنوك الكبيرة للأسابيع الجاية. وبعدين قولّي رأيك المستقل.`;
+    return `اعمل بحث عن الدهب النهارده (${doc.date}): سعر الأونصة العالمي، أهم الأخبار اللي بتحرّكه (الفايدة الأمريكية، الدولار، التوترات)، وسعر الدهب في مصر وسعر الدولار في السوق المصري، وتوقعات البنوك الكبيرة للأسابيع الجاية. وبعدين قولّي رأيك المستقل.${tail}`;
   }
   return `اعمل بحث عن سهم ${doc.symbol} في البورصة المصرية (EGX) — الشركة: ${doc.name || doc.symbol}.
 دوّر على آخر الأخبار والإفصاحات ونتايج الأعمال وتوزيعات الأرباح وأي زيادة رأس مال أو أسهم مجانية، وآراء المحللين.
-آخر سعر إقفال عندي ${doc.close} جنيه بتاريخ ${doc.date} (ده بس عشان تعرف السهم الصح، متبنيش رأيك عليه). وبعدين قولّي رأيك المستقل.`;
+آخر سعر إقفال عندي ${doc.close} جنيه بتاريخ ${doc.date} (ده بس عشان تعرف السهم الصح، متبنيش رأيك عليه). وبعدين قولّي رأيك المستقل.${tail}`;
 }

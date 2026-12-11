@@ -9,6 +9,7 @@ import {
   SCORE_LABELS, rsiText, trendText, macdText, volumeText, atrText, rrText, f5Checklist, rangeText, aiContext, AI_SYSTEM,
   AI_SEARCH_SYSTEM, searchQuestion,
 } from "./explain.js";
+import { fetchNews } from "./news.js";
 import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, canSearch, mdLite } from "./ai.js";
 import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
 import { BUILD } from "./version.js";
@@ -698,9 +699,13 @@ function searchCard(kind, doc) {
   if (st.busy) html += `<div class="msg assistant muted">بيدوّر في النت… (ممكن ياخد دقيقة)</div>`;
   if (st.err) html += `<div class="banner">${esc(st.err)}</div>`;
   if (st.res) {
-    if (st.res.noSearch) html += `<div class="banner">البحث في جوجل مش متاح ببلاش على مفتاحك دلوقتي، فالرأي ده من معلومات الموديل العامة <b>من غير أخبار جديدة</b>. جرّب تاني بكرة، أو فعّل الدفع في Google AI Studio.</div>`;
+    if (st.res.via === "news") html += `<div class="banner">البحث جوه Gemini مش متاح ببلاش على مفتاحك، فالتطبيق جاب <b>آخر الأخبار من Google News</b> بنفسه والـ AI حللها. المصادر تحت.</div>`;
+    if (st.res.noSearch) html += `<div class="banner">مقدرتش أجيب أخبار${isNative() ? "" : " (جلب الأخبار شغال في تطبيق الأندرويد بس)"}، فالرأي ده من معلومات الموديل العامة <b>من غير أخبار جديدة</b>.</div>`;
     html += `<div class="msg assistant">${mdLite(st.res.text)}</div>`;
     if (st.res.model) html += `<p class="small muted">الموديل اللي رد: <span class="ltr">${esc(st.res.model)}</span></p>`;
+    if (st.res.searchErr || st.res.newsErr) html += `<details class="small muted"><summary>تفاصيل فنية</summary>
+      ${st.res.searchErr ? `<div class="ltr">Google Search: ${esc(st.res.searchErr)}</div>` : ""}
+      ${st.res.newsErr ? `<div class="ltr">News: ${esc(st.res.newsErr)}</div>` : ""}</details>`;
     if (st.res.sources.length) {
       html += `<h4>المصادر</h4><ol class="small src">${st.res.sources.map((x) =>
         `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ol>`;
@@ -712,6 +717,20 @@ function searchCard(kind, doc) {
     html += `<div class="btns"><button class="btn ghost" data-search="${esc(kind)}">ابحث تاني</button></div>`;
   }
   return html + `</div>`;
+}
+
+// One-paragraph summary of the app's own reading, given to the AI only for the final comparison.
+function appView(kind, doc) {
+  const ind = doc.ind || {};
+  const parts = [`الاتجاه: ${trendText(ind.trend)}`, `RSI ${fmt(ind.rsi, 0)} (${rsiText(ind.rsi)})`];
+  if (kind === "stock") {
+    if (doc.score) parts.push(`التقييم ${fmt(doc.score.total, 0)}/100`);
+    if (doc.f5) parts.push(doc.f5.signal ? "استراتيجية الاختراق F5: فيه إشارة شراء" : "استراتيجية الاختراق F5: مفيش إشارة");
+    if (doc.levels?.stop) parts.push(`وقف خسارة مقترح ${doc.levels.stop}`);
+  }
+  const r20 = doc.ranges?.["20"];
+  if (r20) parts.push(`حركة 20 يوم تاريخياً بين ${fmt(r20.p10, 0)}% و +${fmt(r20.p90, 0)}%`);
+  return parts.join("، ");
 }
 
 // The app's own reading next to the AI's view, so the two can be compared.
@@ -738,7 +757,7 @@ async function runSearch(kind) {
   const st = (state.aiSearch[key] = { busy: true });
   render();
   try {
-    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc));
+    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), () => fetchNews(kind, doc));
   } catch (e) {
     st.err = `حصلت مشكلة: ${e.message}`;
   }
