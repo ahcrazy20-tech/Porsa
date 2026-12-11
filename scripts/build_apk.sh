@@ -29,6 +29,16 @@ rm -rf android
 npx cap add android
 npx cap sync android
 
+# 2b. native code: in-app updater plugin (android-app/native/*.java)
+PKG_DIR=android/app/src/main/java/io/github/ahcrazy20tech/porsa
+mkdir -p "$PKG_DIR"
+find android/app/src/main/java -name MainActivity.java -delete
+cp native/*.java "$PKG_DIR/"
+MANIFEST=android/app/src/main/AndroidManifest.xml
+grep -q REQUEST_INSTALL_PACKAGES "$MANIFEST" || \
+  sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />#' "$MANIFEST"
+grep -q REQUEST_INSTALL_PACKAGES "$MANIFEST"
+
 # 3. icon: our PNG at every density (drop the default adaptive Capacitor icon)
 command -v convert >/dev/null || sudo apt-get install -y -q imagemagick
 RES=android/app/src/main/res

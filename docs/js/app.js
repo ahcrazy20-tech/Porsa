@@ -19,6 +19,7 @@ const LS = { data: "porsa.data", positions: "porsa.positions", closed: "porsa.cl
 
 const state = {
   data: null, source: null, tab: "today", simCapital: null, prefill: null,
+  upd: null,
   index: null, indexErr: false, docs: {}, sym: null, docErr: null, goldErr: false, q: "",
   range: 130, candles: true, goldView: "usd", ai: {}, modelList: {}, aiMsg: null, update: null,
 };
@@ -712,10 +713,17 @@ function viewSettings() {
 
 function appInfo() {
   const native = isNative();
-  return `<div class="card small"><h3>عن التطبيق</h3>
-    نسخة: <span class="num">${esc(BUILD)}</span>${native ? " (APK)" : " (من المتصفح)"}
-    ${state.update ? `<div class="banner">فيه نسخة جديدة (${esc(state.update)}). <a href="${APK_URL}" target="_blank" rel="noopener">نزّلها من هنا</a> وثبّتها فوق القديمة.</div>` : ""}
-    <p><a href="${APK_URL}" target="_blank" rel="noopener">لينك تنزيل آخر APK</a></p></div>`;
+  const u = state.upd || {};
+  return `<div class="card small" id="upd"><h3>تحديث التطبيق</h3>
+    نسختك: <span class="num">build ${esc(BUILD)}</span>${native ? "" : " (من المتصفح: بيتحدّث لوحده)"}
+    ${u.latest ? `<br>آخر نسخة: <span class="num">build ${u.latest}</span>` : ""}
+    ${u.msg ? `<p class="${u.bad ? "bad" : ""}">${esc(u.msg)}</p>` : ""}
+    <div class="btns">
+      ${native ? `<button class="btn ${state.update ? "" : "ghost"}" id="upd-check">${state.update ? "حدّث دلوقتي" : "شوف فيه تحديث"}</button>` : ""}
+      ${u.needPerm ? `<button class="btn" id="upd-allow">اسمح بالتثبيت</button>` : ""}
+    </div>
+    <p class="muted">التحديث بيتثبّت فوق النسخة القديمة، ومحفظتك ومفتاح الـ AI بيفضلوا زي ما هما. متمسحش التطبيق قبل التحديث.
+    لو الزرار مش شغال: <a href="${APK_URL}" target="_blank" rel="noopener">نزّل الـ APK من هنا</a> وثبّته فوقه.</p></div>`;
 }
 
 // ---------- tab: more ----------
@@ -724,7 +732,7 @@ function viewMore() {
   return `<h2>المزيد</h2><div class="list">
     ${item("sim", "🧮", "المحاكي", "لو حطيت فلوس في إشارات النهارده")}
     ${item("paper", "📝", "المحفظة الورقية", "البرنامج بيتداول على الورق من 10 ديسمبر")}
-    ${item("settings", "⚙️", "الإعدادات و الـ AI", "مفتاح Gemini أو Claude أو ChatGPT")}
+    ${item("settings", "⚙️", "الإعدادات والتحديث", "مفتاح الـ AI، وتحديث التطبيق من جوه")}
     ${item("help", "❓", "إزاي أستخدمه", "خطوات ثاندر وتثبيت التطبيق")}
   </div>
   <div class="card note small"><b>جاي بعد كده:</b> قسم تعلّم (دروس قصيرة عن المؤشرات وإدارة المخاطرة، وتمرين "توقّع الشمعة الجاية" على بيانات حقيقية).</div>`;
@@ -751,7 +759,7 @@ function viewHelp() {
     <li>افتح الملف من الإشعارات أو من My Files ← Downloads.</li>
     <li>أول مرة سامسونج هيقولك مش مسموح: دوس <b>Settings</b> وفعّل <b>Allow from this source</b> لـ Chrome، وارجع دوس <b>Install</b>.</li>
     <li>لو Play Protect سألك، دوس <b>More details</b> ← <b>Install anyway</b>. ده طبيعي لأي تطبيق مش من Play Store.</li>
-  </ol><p class="small muted">التحديث: نزّل الـ APK الجديد وثبّته فوق القديم، بياناتك هتفضل. محفظتك في نسخة المتصفح مش بتنتقل لوحدها: من المتصفح "احفظ نسخة"، وفي الـ APK "استرجع نسخة".</p>
+  </ol><p class="small muted">التحديث بعد كده من جوه التطبيق: المزيد ← الإعدادات والتحديث ← "شوف فيه تحديث". أول مرة هيطلب تسمحله يثبّت. بياناتك بتفضل، ومتمسحش التطبيق أبدًا قبل التحديث. محفظتك في نسخة المتصفح مش بتنتقل لوحدها: من المتصفح "احفظ نسخة"، وفي الـ APK "استرجع نسخة".</p>
   </div>
   <h2>قاموس صغير</h2>
   <div class="card gloss">
@@ -814,6 +822,8 @@ document.addEventListener("click", (e) => {
   if (t.dataset.candles) { state.candles = t.dataset.candles === "1"; return render(); }
   if (t.dataset.gview) { state.goldView = t.dataset.gview; return render(); }
   if (t.dataset.ai) return runAi(t.dataset.ai);
+  if (t.id === "upd-check") return runUpdate();
+  if (t.id === "upd-allow") { updater()?.allowInstalls(); state.upd = { ...(state.upd || {}), needPerm: false, msg: "بعد ما تفعّلها ارجع ودوس \"حدّث دلوقتي\"." }; return render(); }
   if (t.id === "ai-save" || t.id === "ai-test" || t.id === "ai-models" || t.id === "ai-del") return aiSettingsAction(t.id);
   if (t.dataset.sim) return go("sim");
   if (t.dataset.bought) {
@@ -976,18 +986,57 @@ async function init() {
   if (state.tab === "gold") go("gold");
 }
 
-// In the APK: tell the user when a newer build is on the release page.
+// ---------- in-app update (APK only) ----------
+const updater = () => window.Capacitor?.Plugins?.Updater;
+
+async function latestBuild() {
+  const r = await fetchJson(`https://api.github.com/repos/ahcrazy20-tech/Porsa/releases/tags/app-latest?t=${Date.now()}`);
+  const n = parseInt(String(r.name || "").replace(/\D+/g, ""), 10);
+  const hasApk = (r.assets || []).some((a) => a.name === "porsa.apk");
+  return hasApk && n > 0 ? n : null;
+}
+
+// On start: quietly check, and show a banner if there is a newer build.
 async function checkUpdate() {
   if (!isNative() || BUILD === "dev") return;
   try {
-    const r = await fetchJson("https://api.github.com/repos/ahcrazy20-tech/Porsa/releases/tags/app-latest");
-    const latest = parseInt(String(r.name || "").replace(/\D+/g, ""), 10);
+    const latest = await latestBuild();
+    state.upd = { ...(state.upd || {}), latest };
     if (latest > parseInt(BUILD, 10)) {
       state.update = `build ${latest}`;
       const b = $("#banner");
-      if (b.hidden) { b.hidden = false; b.innerHTML = `فيه نسخة جديدة من التطبيق. <a href="${APK_URL}" target="_blank" rel="noopener">نزّلها</a> وثبّتها فوق القديمة.`; }
+      if (b.hidden) {
+        b.hidden = false;
+        b.innerHTML = `فيه نسخة جديدة من التطبيق (build ${latest}). <button class="btn" data-tab="settings" style="margin-top:6px">حدّث</button>`;
+      }
+      if (state.tab === "settings") render();
     }
   } catch { /* offline or rate limited: try next time */ }
+}
+
+// The button in Settings: check, then download + open the installer.
+async function runUpdate() {
+  const setU = (o) => { state.upd = { ...(state.upd || {}), ...o }; if (state.tab === "settings") render(); };
+  try {
+    setU({ msg: "بيشوف آخر نسخة…", bad: false, needPerm: false });
+    const latest = await latestBuild();
+    if (!(latest > parseInt(BUILD, 10))) { state.update = null; return setU({ latest, msg: "عندك آخر نسخة ✓" }); }
+    state.update = `build ${latest}`;
+    const up = updater();
+    if (!up) return setU({ latest, msg: "النسخة دي قديمة ومفيهاش تحديث من جوه. نزّل الـ APK من اللينك تحت مرة واحدة.", bad: true });
+    const info = await up.info();
+    if (!info.canInstall) {
+      return setU({ latest, needPerm: true, bad: true,
+        msg: "مرة واحدة بس: لازم تسمح للتطبيق يثبّت تحديثاته. دوس \"اسمح بالتثبيت\"، فعّل Allow from this source، ارجع ودوس \"حدّث دلوقتي\" تاني." });
+    }
+    setU({ latest, msg: "بينزّل التحديث (حوالي 5 ميجا)… بعدها هتظهر شاشة التثبيت: دوس Update." });
+    await up.install({ url: APK_URL });
+    setU({ msg: "دوس Update في شاشة التثبيت. لو مظهرتش، دوس الزرار تاني." });
+  } catch (e) {
+    const m = String(e?.message || e);
+    if (m.includes("need_permission")) return setU({ needPerm: true, bad: true, msg: "لازم تسمح بالتثبيت الأول." });
+    setU({ msg: `حصلت مشكلة: ${m}`, bad: true });
+  }
 }
 
 if ("serviceWorker" in navigator && !isNative()) navigator.serviceWorker.register("sw.js").catch(() => {});

@@ -59,9 +59,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # upload first, then rename: the app's update button reads the title
+          gh release upload app-latest android-app/porsa.apk --clobber
           gh release edit app-latest --title "build ${{ github.run_number }}" \
             --notes "Porsa phone app, build ${{ github.run_number }} ($(date -u +%Y-%m-%d)). Download porsa.apk and install it over the old one."
-          gh release upload app-latest android-app/porsa.apk --clobber
           {
             echo "## APK ready"
             echo "Download: ${{ github.server_url }}/${{ github.repository }}/releases/download/app-latest/porsa.apk"
