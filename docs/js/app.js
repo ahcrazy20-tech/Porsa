@@ -698,11 +698,13 @@ function searchCard(kind, doc) {
   if (st.busy) html += `<div class="msg assistant muted">بيدوّر في النت… (ممكن ياخد دقيقة)</div>`;
   if (st.err) html += `<div class="banner">${esc(st.err)}</div>`;
   if (st.res) {
+    if (st.res.noSearch) html += `<div class="banner">البحث في جوجل مش متاح ببلاش على مفتاحك دلوقتي، فالرأي ده من معلومات الموديل العامة <b>من غير أخبار جديدة</b>. جرّب تاني بكرة، أو فعّل الدفع في Google AI Studio.</div>`;
     html += `<div class="msg assistant">${mdLite(st.res.text)}</div>`;
+    if (st.res.model) html += `<p class="small muted">الموديل اللي رد: <span class="ltr">${esc(st.res.model)}</span></p>`;
     if (st.res.sources.length) {
       html += `<h4>المصادر</h4><ol class="small src">${st.res.sources.map((x) =>
         `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ol>`;
-    } else html += `<p class="small bad">مفيش مصادر راجعة: خد الرأي ده بحذر.</p>`;
+    } else if (!st.res.noSearch) html += `<p class="small bad">مفيش مصادر راجعة: خد الرأي ده بحذر.</p>`;
     if (st.res.searchHtml) {
       html += `<iframe class="gsearch" sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="${esc(st.res.searchHtml)}"></iframe>`;
     }
@@ -787,6 +789,10 @@ function viewSettings() {
     <label for="ai-model">الموديل</label>
     ${models.length ? `<select id="ai-model">${[...new Set([cur, ...models].filter(Boolean))].map((m) => `<option ${m === cur ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>`
       : `<input id="ai-model" class="ltr" value="${esc(cfg.models[p] || "")}" placeholder="${esc(pv.defaultModel || "هيختار لوحده")}">`}
+    ${p === "gemini" ? `<div class="small muted"><b>تختار أنهي موديل؟</b><ul>
+      <li><span class="ltr">gemini-2.5-flash</span>: <b>المجاني اللي بيدوّر في جوجل</b>. ده الافتراضي وأحسن اختيار ببلاش.</li>
+      <li>الموديلات اللي فيها <span class="ltr">pro</span> أو الأحدث (3.x): تحليل أعمق، بس البحث بيها محتاج تفعّل الدفع (Billing) في حساب Google AI Studio.</li>
+      <li>لو الموديل اللي اخترته مش متاح مجاناً، التطبيق بيجرّب لوحده موديل مجاني وبيقولك استخدم أنهي.</li></ul></div>` : ""}
     <div class="btns"><button class="btn" id="ai-save">احفظ</button><button class="btn ghost" id="ai-test">جرّب المفتاح</button>
       <button class="btn ghost" id="ai-models">هات الموديلات</button><button class="btn danger" id="ai-del">امسح المفتاح</button></div>
     ${state.aiMsg ? `<p class="small ${state.aiMsg.ok ? "good" : "bad"}">${esc(state.aiMsg.text)}</p>` : ""}
