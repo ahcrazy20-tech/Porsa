@@ -1,0 +1,55 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { askAi, askAiWithSearch, friendlyError } from "../../docs/js/ai.js";
+
+const cfg = { provider: "gemini", keys: { gemini: "k" }, models: {} };
+const ok = (text, extra = {}) => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text }] }, ...extra }] }) });
+const fail = (status, message) => ({ ok: false, status, json: async () => ({ error: { message } }) });
+const modelOfUrl = (u) => decodeURIComponent(u.split("/models/")[1].split(":")[0]);
+
+test("search falls back to a free model on a free-tier 429", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const m = modelOfUrl(url), body = JSON.parse(init.body);
+    calls.push([m, !!body.tools]);
+    if (m === "gemini-3.5-flash") return fail(429, "Quota exceeded ... limit: 0, model: gemini-3.5-flash");
+    return ok("رأي", { groundingMetadata: { groundingChunks: [{ web: { uri: "https://x.eg/a", title: "A" } }] } });
+  };
+  const r = await askAiWithSearch("sys", "q", { ...cfg, models: { gemini: "gemini-3.5-flash" } });
+  assert.equal(r.model, "gemini-2.5-flash");
+  assert.equal(r.sources.length, 1);
+  assert.ok(!r.noSearch);
+  assert.deepEqual(calls[0], ["gemini-3.5-flash", true]);
+});
+
+test("search answers without search when no model can search, marked noSearch", async () => {
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.tools) return fail(429, "You exceeded your current quota");
+    return ok("رأي عام");
+  };
+  const r = await askAiWithSearch("sys", "q", cfg);
+  assert.equal(r.noSearch, true);
+  assert.equal(r.sources.length, 0);
+  assert.equal(r.text, "رأي عام");
+});
+
+test("a bad key is not retried on other models", async () => {
+  let n = 0;
+  globalThis.fetch = async () => { n++; return fail(400, "API key not valid. Please pass a valid API key."); };
+  await assert.rejects(askAiWithSearch("sys", "q", cfg));
+  assert.equal(n, 1);
+});
+
+test("plain ask falls back and says which model answered", async () => {
+  globalThis.fetch = async (url) => modelOfUrl(url) === "gemini-2.5-flash" ? fail(404, "not found") : ok("تمام");
+  const t = await askAi("sys", [{ role: "user", text: "hi" }], cfg);
+  assert.match(t, /^تمام/);
+  assert.match(t, /gemini-flash-latest/);
+});
+
+test("friendly errors are Arabic", () => {
+  assert.match(friendlyError(429, "limit: 0"), /المجانية/);
+  assert.match(friendlyError(429, "Resource exhausted"), /الحد/);
+  assert.match(friendlyError(401, ""), /المفتاح/);
+});

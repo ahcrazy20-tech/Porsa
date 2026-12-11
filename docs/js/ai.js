@@ -7,7 +7,8 @@ export const PROVIDERS = {
     name: "Google Gemini",
     note: "فيه استخدام مجاني بحدود يومية. الأسهل للبداية.",
     keyUrl: "https://aistudio.google.com/apikey",
-    defaultModel: "gemini-flash-latest",
+    // 2.5 Flash: free tier AND free Google Search grounding (checked 2026-12). Newer Flash/Pro models need billing for search.
+    defaultModel: "gemini-2.5-flash",
   },
   claude: {
     name: "Anthropic Claude",
@@ -38,13 +39,58 @@ async function jsonOrThrow(r) {
   let j = null;
   try { j = await r.json(); } catch { /* not JSON */ }
   if (!r.ok) {
-    const msg = j?.error?.message || j?.error?.type || j?.message || `HTTP ${r.status}`;
-    const hint = r.status === 401 || r.status === 403 ? " (المفتاح غلط أو ملوش صلاحية)"
-      : r.status === 429 ? " (عديت الحد المسموح. استنى شوية أو جرّب بكرة)"
-      : r.status === 404 ? " (اسم الموديل غلط: اختار من القائمة في الإعدادات)" : "";
-    throw new Error(msg + hint);
+    const raw = j?.error?.message || j?.error?.type || j?.message || `HTTP ${r.status}`;
+    const err = new Error(friendlyError(r.status, raw));
+    err.status = r.status;
+    err.raw = raw;
+    throw err;
   }
   return j;
+}
+
+// Short Arabic explanation of a provider error (the raw English text is kept on err.raw).
+export function friendlyError(status, raw = "") {
+  const free0 = /limit:\s*0|free.?tier|FreeTier/i.test(raw);
+  if (status === 401 || status === 403) return "المفتاح غلط أو ملوش صلاحية. راجعه في الإعدادات.";
+  if (status === 429 && free0) return "الموديل ده (أو البحث في جوجل بيه) مش متاح في الباقة المجانية لمفتاحك.";
+  if (status === 429 && /billing|credit|balance/i.test(raw) && !/quota/i.test(raw)) return "الحساب محتاج رصيد.";
+  if (status === 429) return "عديت الحد المسموح للمفتاح ده دلوقتي. استنى دقيقة أو جرّب بكرة.";
+  if (status === 404) return "اسم الموديل مش موجود لمفتاحك. اختار من القائمة في الإعدادات.";
+  if (status === 400 && /credit|balance|billing/i.test(raw)) return "الحساب محتاج رصيد.";
+  if (status >= 500) return "السيرفر بتاعهم مشغول. جرّب تاني بعد شوية.";
+  return raw;
+}
+
+// Gemini: models to fall back to when the chosen one has no free quota.
+// Google Search grounding is free only on some Flash models (checked 2026-12), so search tries these.
+export const GEMINI_SEARCH_FALLBACKS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-lite-latest"];
+export const GEMINI_PLAIN_FALLBACKS = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"];
+// Errors where another model may still work (quota, unknown model, tool not supported).
+const retryable = (e) => [400, 403, 404, 429].includes(e?.status) && !/API key|API_KEY/i.test(e?.raw || "");
+
+async function geminiGenerate(key, model, body) {
+  const j = await jsonOrThrow(await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(body),
+    }));
+  const c = j.candidates?.[0];
+  const text = (c?.content?.parts || []).map((x) => x.text || "").join("").trim();
+  if (!text) throw new Error(c?.finishReason ? `الموديل وقف من غير رد (${c.finishReason}).` : "مفيش رد.");
+  return { c, text };
+}
+
+// Try each model in order; move on only for errors another model may not have. Throws the FIRST error.
+export async function tryModels(models, fn) {
+  let first = null;
+  for (const m of [...new Set(models.filter(Boolean))]) {
+    try { return { model: m, ...(await fn(m)) }; } catch (e) {
+      first = first || e;
+      if (!retryable(e)) throw e;
+    }
+  }
+  throw first || new Error("مفيش موديل شغال.");
 }
 
 // List the models this key can use (to fill the dropdown in Settings).
@@ -71,19 +117,12 @@ export async function askAi(system, messages, cfg = loadAi()) {
   if (!key) throw new Error("حط مفتاح الـ AI في الإعدادات الأول.");
   let model = modelOf(cfg);
   if (p === "gemini") {
-    const j = await jsonOrThrow(await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.text }] })),
-        }),
-      }));
-    const c = j.candidates?.[0];
-    const text = (c?.content?.parts || []).map((x) => x.text || "").join("").trim();
-    if (!text) throw new Error(c?.finishReason ? `الموديل وقف من غير رد (${c.finishReason}).` : "مفيش رد.");
-    return text;
+    const body = {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.text }] })),
+    };
+    const r = await tryModels([model, ...GEMINI_PLAIN_FALLBACKS], (m) => geminiGenerate(key, m, body));
+    return r.model === model ? r.text : `${r.text}\n\n(الرد ده من ${r.model} لأن ${model} مش متاح لمفتاحك دلوقتي.)`;
   }
   if (p === "claude") {
     // Newer models can decline a request; "fallbacks: default" lets the API retry it on another model.
@@ -133,23 +172,31 @@ export async function askAiWithSearch(system, question, cfg = loadAi()) {
   if (!key) throw new Error("حط مفتاح الـ AI في الإعدادات الأول.");
   const model = modelOf(cfg);
   if (p === "gemini") {
-    const j = await jsonOrThrow(await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: "user", parts: [{ text: question }] }],
-          tools: [{ google_search: {} }],
-        }),
-      }));
-    const c = j.candidates?.[0];
-    const text = (c?.content?.parts || []).map((x) => x.text || "").join("").trim();
-    if (!text) throw new Error(c?.finishReason ? `الموديل وقف من غير رد (${c.finishReason}).` : "مفيش رد.");
-    const gm = c.groundingMetadata || {};
-    const sources = (gm.groundingChunks || []).map((g) => g.web).filter(Boolean)
-      .map((w) => ({ title: w.title || w.uri, url: w.uri }));
-    return { text, sources: dedupe(sources), searchHtml: gm.searchEntryPoint?.renderedContent || "" };
+    const base = { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: question }] }] };
+    let firstErr;
+    try {
+      const r = await tryModels([model, ...GEMINI_SEARCH_FALLBACKS],
+        (m) => geminiGenerate(key, m, { ...base, tools: [{ google_search: {} }] }));
+      const gm = r.c.groundingMetadata || {};
+      const sources = (gm.groundingChunks || []).map((g) => g.web).filter(Boolean)
+        .map((w) => ({ title: w.title || w.uri, url: w.uri }));
+      return { text: r.text, sources: dedupe(sources), searchHtml: gm.searchEntryPoint?.renderedContent || "", model: r.model };
+    } catch (e) {
+      if (!retryable(e)) throw e;
+      firstErr = e;
+    }
+    // No model could search for free: answer from the model's own knowledge, clearly marked.
+    const plain = {
+      systemInstruction: { parts: [{ text: system + "\n\nملاحظة: البحث في النت مش متاح دلوقتي. قول ده في أول سطر، " +
+        "واتكلم من معلوماتك العامة بس، ومتخترعش أخبار أو أرقام أو تواريخ حديثة." }] },
+      contents: base.contents,
+    };
+    try {
+      const r = await tryModels([model, ...GEMINI_PLAIN_FALLBACKS], (m) => geminiGenerate(key, m, plain));
+      return { text: r.text, sources: [], searchHtml: "", model: r.model, noSearch: true };
+    } catch {
+      throw firstErr;
+    }
   }
   if (p === "claude") {
     const fb = /^claude-(fable-5-[12]|opus-5|sonnet-5-5)/.test(model);
@@ -183,7 +230,7 @@ export async function askAiWithSearch(system, question, cfg = loadAi()) {
         for (const r of b.content) if (r.url) sources.push({ title: r.title || r.url, url: r.url });
       }
     }
-    return { text, sources: dedupe(sources).slice(0, 12), searchHtml: "" };
+    return { text, sources: dedupe(sources).slice(0, 12), searchHtml: "", model: j.model || model };
   }
   throw new Error("البحث في النت شغال مع Gemini أو Claude بس. غيّر المزوّد من الإعدادات.");
 }
