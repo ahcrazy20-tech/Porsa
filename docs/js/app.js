@@ -11,6 +11,7 @@ import {
 } from "./explain.js";
 import { fetchNews } from "./news.js";
 import { testGroq } from "./groq.js";
+import { parseVerdict, loadTrack, saveTrack, addPrediction, summarize, HORIZONS, NEUTRAL_BAND, confBucket } from "./tracker.js";
 import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, canSearch, mdLite } from "./ai.js";
 import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
 import { BUILD } from "./version.js";
@@ -791,6 +792,8 @@ function searchCard(kind, doc) {
     if (st.res.via === "news") html += `<div class="banner">البحث جوه Gemini مش متاح ببلاش على مفتاحك، فالتطبيق جاب <b>آخر الأخبار من Google News</b> بنفسه والـ AI حللها. المصادر تحت.</div>`;
     if (st.res.noSearch) html += `<div class="banner">مقدرتش أجيب أخبار${isNative() ? "" : " (جلب الأخبار شغال في تطبيق الأندرويد بس)"}، فالرأي ده من معلومات الموديل العامة <b>من غير أخبار جديدة</b>.</div>`;
     html += `<div class="msg assistant">${mdLite(st.res.text)}</div>`;
+    if (st.res.verdict) html += `<p class="small"><b>الحكم:</b> ${DIR_AR[st.res.verdict.dir]}${st.res.verdict.conf != null ? `، ثقة ${st.res.verdict.conf}%` : ""}.
+      اتسجّل في <button class="linkbtn" data-tab="track">متابعة توقعات الـ AI</button> علشان نشوف بعد 5 و20 يوم كان صح ولا لأ.</p>`;
     if (st.res.model) html += `<p class="small muted">الموديل اللي رد: <span class="ltr">${esc(st.res.model)}</span></p>`;
     if (st.res.searchErr || st.res.newsErr) html += `<details class="small muted"><summary>تفاصيل فنية</summary>
       ${st.res.searchErr ? `<div class="ltr">Google Search: ${esc(st.res.searchErr)}</div>` : ""}
@@ -861,6 +864,13 @@ async function runSearch(kind) {
   render();
   try {
     st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), async () => fetchNews(kind, doc, 15, kind === "gold" ? "" : await arabicName(doc)));
+    const v = parseVerdict(st.res.text);
+    st.res.text = v.text;
+    st.res.verdict = v.dir ? { dir: v.dir, conf: v.conf } : null;
+    if (v.dir) {
+      saveTrack(addPrediction(loadTrack(), { kind, sym: doc.symbol, date: doc.date, price: doc.close,
+        dir: v.dir, conf: v.conf, model: st.res.model, via: st.res.via }));
+    }
   } catch (e) {
     st.err = `حصلت مشكلة: ${e.message}`;
   }
@@ -1005,10 +1015,60 @@ function viewMore() {
     ${item("compare", "⚖️", "مقارنة الاستراتيجيات", "5 استراتيجيات جنب بعض بأرقام واقعية")}
     ${item("sim", "🧮", "المحاكي", "لو حطيت فلوس في إشارات النهارده")}
     ${item("paper", "📝", "المحافظ الورقية", "F5 من 10 ديسمبر و G6 من 11 ديسمبر، جنب بعض")}
+    ${item("track", "🎯", "متابعة توقعات الـ AI", "الـ AI بيصيب كام مرة؟ بالأرقام بعد 5 و20 يوم")}
     ${item("settings", "⚙️", "الإعدادات والتحديث", "مفتاح الـ AI، وتحديث التطبيق من جوه")}
     ${item("help", "❓", "إزاي أستخدمه", "خطوات ثاندر وتثبيت التطبيق")}
   </div>
   <div class="card note small"><b>جاي بعد كده:</b> قسم تعلّم (دروس قصيرة عن المؤشرات وإدارة المخاطرة، وتمرين "توقّع الشمعة الجاية" على بيانات حقيقية).</div>`;
+}
+
+// ---------- tab: AI prediction tracker ----------
+const DIR_AR = { positive: "إيجابي ↑", neutral: "محايد ↔", negative: "سلبي ↓" };
+const pct0 = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
+
+async function loadTrackBars() {
+  if (state.trackLoading) return;
+  state.trackLoading = true;
+  const syms = [...new Set(loadTrack().map((e) => (e.kind === "gold" ? "gold.json" : `stocks/${e.sym}.json`)))];
+  for (const path of syms) await loadDoc(path);
+  state.trackReady = true;
+  state.trackLoading = false;
+  if (state.tab === "track") render();
+}
+
+function viewTrack() {
+  const list = loadTrack();
+  let html = `<h2>متابعة توقعات الـ AI</h2>
+  <div class="card small">كل مرة تدوس "ابحث وقولّي رأيك"، التطبيق بيسجّل حكم الـ AI (إيجابي/محايد/سلبي ونسبة ثقته) وسعر اليوم ده.
+    بعد 5 و20 يوم تداول بنقارنه بالسعر الحقيقي. كده نعرف <b>بالأرقام</b> هل الـ AI أحسن من رمي عملة ولا لأ.
+    التسجيل على الموبايل ده بس.</div>`;
+  if (!list.length) return html + `<div class="card">لسه مفيش توقعات متسجلة. افتح سهم ودوس "ابحث وقولّي رأيك".</div>`;
+  if (!state.trackReady) { loadTrackBars(); return html + `<div class="card muted">بيحمّل الأسعار…</div>`; }
+  const barsOf = (e) => (e.kind === "gold" ? state.docs["gold.json"] : state.docs[`stocks/${e.sym}.json`])?.bars;
+  const sm = summarize(list, barsOf);
+  for (const h of HORIZONS) {
+    const s = sm[h];
+    html += `<div class="card"><h3>بعد ${h} يوم تداول</h3>`;
+    if (!s.n) { html += `<p class="small muted">لسه مفيش توقعات عدّى عليها ${h} يوم تداول.</p></div>`; continue; }
+    html += `<dl class="kv1 small">
+      <dt>عدد التوقعات اللي اتقاست</dt><dd>${s.n}</dd>
+      <dt>نسبة الصح</dt><dd><b>${pct0(s.hitRate)}</b> (${s.hits} من ${s.n})</dd>
+      <dt>لو كنت بتقول "طالع" كل مرة</dt><dd>${pct0(s.upShare)} صح</dd>
+      <dt>متوسط المكسب لو مشيت ورا الإيجابي/السلبي</dt><dd>${s.avgEdge == null ? "—" : `${fmt(s.avgEdge, 1)}%`}</dd></dl>
+      <table class="small"><tr><th>الثقة</th><th>عدد</th><th>صح</th></tr>
+      ${["<50%", "50-64%", "65%+", "?"].filter((b) => s.buckets[b]).map((b) => `<tr><td>${b}</td><td>${s.buckets[b].n}</td><td>${pct0(s.buckets[b].hits / s.buckets[b].n)}</td></tr>`).join("")}</table>`;
+    if (s.n < 30) html += `<p class="small bad">العدد لسه قليل (أقل من 30)، فالنسبة دي ممكن تكون صدفة. كمّل سجّل.</p>`;
+    html += `</div>`;
+  }
+  html += `<div class="card small muted">"صح" يعني: إيجابي والسعر طلع، سلبي والسعر نزل، محايد والسعر اتحرك أقل من ${NEUTRAL_BAND[5]}% في 5 أيام أو ${NEUTRAL_BAND[20]}% في 20 يوم.
+    لو نسبة الـ AI مش أعلى بوضوح من "طالع كل مرة"، يبقى رأيه لوحده مش ميزة.</div>`;
+  const rows5 = new Map(sm[5].rows.map((r) => [r.id, r.ret]));
+  const rows20 = new Map(sm[20].rows.map((r) => [r.id, r.ret]));
+  html += `<h3>كل التوقعات</h3><div class="card"><table class="small"><tr><th>السهم</th><th>اليوم</th><th>الحكم</th><th>ثقة</th><th>بعد 5</th><th>بعد 20</th></tr>
+    ${[...list].reverse().map((e) => `<tr><td class="ltr">${esc(e.kind === "gold" ? "الدهب" : e.sym)}</td><td class="ltr">${esc(e.date)}</td><td>${DIR_AR[e.dir]}</td><td>${e.conf ?? "—"}</td>
+      <td class="ltr">${rows5.has(e.id) ? `${fmt(rows5.get(e.id), 1)}%` : "…"}</td><td class="ltr">${rows20.has(e.id) ? `${fmt(rows20.get(e.id), 1)}%` : "…"}</td></tr>`).join("")}</table>
+    <div class="btns"><button class="btn danger" id="track-clear">امسح السجل</button></div></div>`;
+  return html;
 }
 
 // ---------- tab: help ----------
@@ -1062,8 +1122,8 @@ function viewHelp() {
 
 // ---------- render + events ----------
 const VIEWS = { today: viewToday, stock: viewStock, gold: viewGold, learn: viewLearn, mine: viewMine, more: viewMore,
-  sim: viewSim, paper: viewPaper, settings: viewSettings, help: viewHelp, compare: viewCompare };
-const NAV_OF = { sim: "more", paper: "more", settings: "more", help: "more", compare: "today" };
+  sim: viewSim, paper: viewPaper, settings: viewSettings, help: viewHelp, compare: viewCompare, track: viewTrack };
+const NAV_OF = { track: "more", sim: "more", paper: "more", settings: "more", help: "more", compare: "today" };
 
 function render() {
   const nav = NAV_OF[state.tab] || state.tab;
@@ -1104,6 +1164,7 @@ document.addEventListener("click", (e) => {
   if (t.id === "upd-check") return runUpdate();
   if (t.id === "upd-allow") { updater()?.allowInstalls(); state.upd = { ...(state.upd || {}), needPerm: false, msg: "بعد ما تفعّلها ارجع ودوس \"حدّث دلوقتي\"." }; return render(); }
   if (t.id === "ai-save" || t.id === "ai-test" || t.id === "ai-models" || t.id === "ai-del") return aiSettingsAction(t.id);
+  if (t.id === "track-clear") { if (confirm("أمسح كل التوقعات المتسجلة؟")) { saveTrack([]); render(); } return; }
   if (t.id === "groq-save" || t.id === "groq-test" || t.id === "groq-del") return groqSettingsAction(t.id);
   if (t.dataset.sim) return go("sim");
   if (t.dataset.bought) {

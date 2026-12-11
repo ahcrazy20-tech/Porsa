@@ -124,7 +124,9 @@ Form your own view in sections 1-9 BEFORE looking at the app's reading; use it o
 Rules: every news item or number must come from a source you found, with its date; if you could not verify something, say so.
 If sources are old or few, lower your confidence and say why. Separate facts from your own judgment ("رأيي:").
 Never promise a price. Do not repeat generic advice. Keep it under ~450 words.
-End with: "ده رأي من مصادر عامة، مش نصيحة شراء أو بيع."`;
+End with: "ده رأي من مصادر عامة، مش نصيحة شراء أو بيع."
+Then, on the very last line, write exactly (English, for the app's tracker, about the next 1-4 weeks):
+VERDICT: positive|neutral|negative; CONFIDENCE: <0-100>`;
 
 export function searchQuestion(kind, doc, appView = "") {
   const tail = appView ? `\n\nقراءة البرنامج (للمقارنة في الآخر بس): ${appView}` : "";
