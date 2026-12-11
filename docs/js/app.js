@@ -750,6 +750,20 @@ function compareBox(kind, doc) {
     <p class="small muted">لو الرأيين مختلفين، ده طبيعي: الأخبار بتقول "إيه اللي حصل"، والأرقام بتقول "السوق عمل إيه". لو الاتنين متفقين، الصورة أوضح، بس برضه مفيش ضمان.</p>`;
 }
 
+// Arabic company name (Egyptian news is in Arabic, our data has English names). Asked once, cached on the phone.
+async function arabicName(doc) {
+  const k = `porsa.arname.${doc.symbol}`;
+  const hit = localStorage.getItem(k);
+  if (hit) return hit;
+  try {
+    const r = (await askAi("Answer with the name only, no other words.",
+      [{ role: "user", text: `What is the Arabic name used in Egyptian financial news for the EGX-listed company "${doc.name}" (ticker ${doc.symbol})? Reply with the Arabic name only.` }]))
+      .split("\n")[0].replace(/[*"«»().]/g, "").replace(/\s+/g, " ").trim();
+    if (/[\u0600-\u06FF]/.test(r) && r.length <= 60 && !r.includes("الرد من")) { localStorage.setItem(k, r); return r; }
+  } catch { /* no name: English queries only */ }
+  return "";
+}
+
 async function runSearch(kind) {
   const doc = kind === "gold" ? state.docs["gold.json"] : state.docs[`stocks/${state.sym}.json`];
   if (!doc) return;
@@ -757,7 +771,7 @@ async function runSearch(kind) {
   const st = (state.aiSearch[key] = { busy: true });
   render();
   try {
-    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), () => fetchNews(kind, doc));
+    st.res = await askAiWithSearch(AI_SEARCH_SYSTEM, searchQuestion(kind, doc, appView(kind, doc)), loadAi(), async () => fetchNews(kind, doc, 15, kind === "gold" ? "" : await arabicName(doc)));
   } catch (e) {
     st.err = `حصلت مشكلة: ${e.message}`;
   }

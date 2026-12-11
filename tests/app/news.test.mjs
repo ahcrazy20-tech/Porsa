@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRss, newsQueries } from "../../docs/js/news.js";
+import { parseRss, newsQueries, coreName, isRelevant } from "../../docs/js/news.js";
 
 const xml = `<?xml version="1.0"?><rss><channel><title>x</title>
 <item><title>أرباح البنك التجاري الدولي ترتفع - مصراوي</title><link>https://news.google.com/rss/articles/abc?oc=5</link>
@@ -19,10 +19,29 @@ test("parseRss reads items, strips source suffix, drops non-https links", () => 
   assert.equal(r[1].title, "CIB & Fawry deal");
 });
 
-test("newsQueries uses the company name and symbol", () => {
-  const q = newsQueries("stock", { symbol: "COMI", name: "Commercial International Bank (Egypt) S.A.E" });
-  assert.equal(q.length, 2);
-  assert.match(q[0].q, /COMI/);
-  assert.match(q[0].q, /Commercial International Bank/);
+test("coreName strips legal suffixes and brackets", () => {
+  assert.equal(coreName("Commercial International Bank - Egypt (CIB) S.A.E."), "Commercial International Bank");
+  assert.equal(coreName("El Sewedy Electric Company"), "El Sewedy Electric");
+  assert.equal(coreName("EFG Holding S.A.E."), "EFG Holding");
+});
+
+test("newsQueries use the names, never the bare ticker", () => {
+  const doc = { symbol: "ADRI", name: "Arab Development & Real Estate Investment" };
+  const q = newsQueries("stock", doc, "شركة العرب للتنمية والاستثمار العقاري");
+  assert.equal(q.length, 3);
+  assert.match(q[0].q, /"العرب للتنمية والاستثمار العقاري"/);
+  assert.match(q[1].q, /site:mubasher\.info/);
+  assert.match(q[2].q, /"Arab Development & Real Estate Investment"/);
+  assert.ok(q.every((x) => !/\bADRI\b/.test(x.q)));
   assert.equal(newsQueries("gold", {}).length, 2);
+});
+
+test("isRelevant drops headlines that don't name the company", () => {
+  const doc = { symbol: "ADRI", name: "Arab Development & Real Estate Investment" };
+  const ar = "العرب للتنمية والاستثمار العقاري";
+  assert.equal(isRelevant({ title: "Adri scores twice in league win" }, doc, ar), false);
+  assert.equal(isRelevant({ title: "Ships stuck in Indonesia" }, doc, ar), false);
+  assert.equal(isRelevant({ title: "سهم العرب للتنمية والاستثمار العقاري يرتفع 5%" }, doc, ar), true);
+  assert.equal(isRelevant({ title: "ADRI shares jump on EGX" }, doc, ar), true);
+  assert.equal(isRelevant({ title: "Arab Development & Real Estate Investment posts profit" }, doc, ar), true);
 });

@@ -24,19 +24,46 @@ export function parseRss(xml) {
   }).filter((x) => x.title && /^https:\/\//.test(x.url));
 }
 
-export function newsQueries(kind, doc) {
+// English name without legal suffixes and brackets: "Commercial International Bank - Egypt (CIB) S.A.E." -> "Commercial International Bank"
+export function coreName(name = "") {
+  return String(name).replace(/\(.*?\)/g, " ").split(/\s+-\s+/)[0]
+    .replace(/\b(S\.?\s?A\.?\s?E\.?|SAE|Co\.?|Company|Corp\.?|Corporation|Inc\.?|Ltd\.?)(?=\s|$)/gi, " ")
+    .replace(/[.,]+$/, "").replace(/\s+/g, " ").trim();
+}
+const arCore = (ar = "") => String(ar).replace(/^(شركة|مجموعة)\s+/, "").replace(/\s+(ش\.?\s?م\.?\s?م\.?|\(.*?\))$/g, "").trim();
+const firstWords = (s, n) => s.split(/\s+/).slice(0, n).join(" ");
+
+// Egyptian finance sources first, then general news, Arabic and English.
+const EG_SITES = "(site:mubasher.info OR site:amwalalghad.com OR site:alborsanews.com OR site:enterprise.press OR site:zawya.com OR site:almalnews.com)";
+
+export function newsQueries(kind, doc, arName = "") {
   if (kind === "gold") {
     return [
       { q: "سعر الذهب when:7d", hl: "ar", gl: "EG", ceid: "EG:ar" },
       { q: "gold price outlook when:7d", hl: "en-US", gl: "US", ceid: "US:en" },
     ];
   }
-  const name = (doc.name || "").replace(/\b(S\.?A\.?E\.?|SAE|Co\.?|Company)\b/gi, "").trim();
-  const q = name ? `"${name}" OR ${doc.symbol} when:60d` : `${doc.symbol} البورصة المصرية when:60d`;
-  return [
-    { q, hl: "ar", gl: "EG", ceid: "EG:ar" },
-    { q: `${q} Egypt`, hl: "en-US", gl: "EG", ceid: "EG:en" },
-  ];
+  const en = coreName(doc.name), ar = arCore(arName);
+  const qs = [];
+  if (ar) {
+    qs.push({ q: `"${ar}" when:90d`, hl: "ar", gl: "EG", ceid: "EG:ar" });
+    qs.push({ q: `"${ar}" ${EG_SITES} when:180d`, hl: "ar", gl: "EG", ceid: "EG:ar" });
+  }
+  if (en) qs.push({ q: `"${en}" (Egypt OR EGX) when:90d`, hl: "en-US", gl: "EG", ceid: "EG:en" });
+  if (!qs.length) qs.push({ q: `${doc.symbol} البورصة المصرية when:90d`, hl: "ar", gl: "EG", ceid: "EG:ar" });
+  return qs;
+}
+
+// Keep only headlines that name the company (ticker, English name or Arabic name).
+export function isRelevant(item, doc, arName = "") {
+  const t = String(item.title || "");
+  const tl = t.toLowerCase();
+  if (doc.symbol && new RegExp(`(^|[^A-Za-z])${doc.symbol}([^A-Za-z]|$)`).test(t)) return true;
+  const en = coreName(doc.name).toLowerCase();
+  if (en && (tl.includes(en) || (en.split(" ").length > 2 && tl.includes(firstWords(en, 2))))) return true;
+  const ar = arCore(arName);
+  if (ar && (t.includes(ar) || (ar.split(/\s+/).length > 2 && t.includes(firstWords(ar, 2))))) return true;
+  return false;
 }
 
 const rssUrl = ({ q, hl, gl, ceid }) =>
@@ -46,12 +73,12 @@ export const canFetchNews = () => !!globalThis.window?.Capacitor?.Plugins?.Capac
   && !!globalThis.window?.Capacitor?.isNativePlatform?.();
 
 // Returns up to `max` newest headlines (deduped by title). Throws only if every feed failed.
-export async function fetchNews(kind, doc, max = 15) {
+export async function fetchNews(kind, doc, max = 15, arName = "") {
   const http = globalThis.window?.Capacitor?.Plugins?.CapacitorHttp;
   if (!canFetchNews()) return [];
   const out = [];
   let lastErr = null, okCount = 0;
-  for (const qq of newsQueries(kind, doc)) {
+  for (const qq of newsQueries(kind, doc, arName)) {
     try {
       const r = await http.request({ url: rssUrl(qq), method: "GET", responseType: "text",
         headers: { "User-Agent": "Mozilla/5.0 (Android)" }, connectTimeout: 15000, readTimeout: 15000 });
@@ -62,7 +89,8 @@ export async function fetchNews(kind, doc, max = 15) {
   }
   if (!okCount && lastErr) throw lastErr;
   const seen = new Set();
-  return out.filter((x) => { const k = x.title.toLowerCase(); return !seen.has(k) && seen.add(k); })
+  const rel = kind === "gold" ? out : out.filter((x) => isRelevant(x, doc, arName));
+  return rel.filter((x) => { const k = x.title.toLowerCase(); return !seen.has(k) && seen.add(k); })
     .sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, max);
 }
 
