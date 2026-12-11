@@ -1,3 +1,4 @@
+import { groqResearch } from "./groq.js";
 // Optional AI helper. The user pastes his OWN key in Settings; it is stored only on this phone
 // (localStorage) and sent only to the provider he picked. Nothing goes to GitHub.
 const LS_AI = "porsa.ai";
@@ -218,10 +219,25 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
         markGroundingBlocked(key, searchErr);
       }
     }
-    // Plan B: we fetch the headlines ourselves (Android app) and the model analyzes them.
-    let news = [], newsErr = "";
+    // Plan B: Groq searches the web (if the user added a free Groq key) and Gemini analyzes its notes.
+    let groqErr = "";
+    if (cfg.keys?.groq) {
+      try {
+        const g = await groqResearch(cfg.keys.groq, question.split("\n\nقراءة البرنامج")[0]);
+        const sys = system + "\n\nالبحث اتعمل بأداة تانية (Groq) ورجّع ملاحظات البحث دي بمصادرها. حللها بعقلك: أنهي معلومة مهمة " +
+          "وتأثيرها إيه، واربطها ببعض. متخترعش معلومات مش موجودة فيها، ولو استخدمت معلومات عامة قول ده.";
+        const plainG = { systemInstruction: { parts: [{ text: sys }] },
+          contents: [{ role: "user", parts: [{ text: `${question}\n\nملاحظات البحث (من ${g.model}):\n${g.notes}` }] }] };
+        const r = await tryModels([model, ...GEMINI_PLAIN_FALLBACKS], (m) => geminiGenerate(key, m, plainG));
+        return { text: r.text, sources: g.sources, searchHtml: "", model: `${r.model} + ${g.model}`, via: "groq", searchErr };
+      } catch (e) {
+        groqErr = `${e.status || ""} ${(e.raw || e.message || "").slice(0, 160)}`.trim();
+      }
+    }
+    // Plan C: we fetch the headlines ourselves (Android app) and the model analyzes them.
+    let news = [], newsErr = groqErr ? `Groq: ${groqErr}` : "";
     if (getNews) {
-      try { news = await getNews(); } catch (e) { newsErr = e.message || String(e); }
+      try { news = await getNews(); } catch (e) { newsErr = [newsErr, e.message || String(e)].filter(Boolean).join(" | "); }
     }
     const note = news.length
       ? "\n\nالبحث جوه الموديل مش متاح، فالتطبيق جاب لك عناوين الأخبار دي من Google News (بالتاريخ والمصدر). " +
