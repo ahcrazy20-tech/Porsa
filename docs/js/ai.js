@@ -70,15 +70,32 @@ export function friendlyError(status, raw = "") {
 export const GEMINI_SEARCH_FALLBACKS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-lite-latest"];
 export const GEMINI_PLAIN_FALLBACKS = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"];
 // Errors where another model may still work (quota, unknown model, tool not supported).
-const retryable = (e) => [400, 403, 404, 429].includes(e?.status) && !/API key|API_KEY/i.test(e?.raw || "");
+const retryable = (e) => [400, 403, 404, 408, 429, 500, 502, 503, 504].includes(e?.status) && !/API key|API_KEY/i.test(e?.raw || "");
 
-async function geminiGenerate(key, model, body) {
-  const j = await jsonOrThrow(await fetch(
+// Reject after ms with a "timeout" error (status 408), so callers move on to the next fallback.
+export function withTimeout(promise, ms, what = "") {
+  let t;
+  const timer = new Promise((_, rej) => {
+    t = setTimeout(() => {
+      const e = new Error(`${what ? what + ": " : ""}خد وقت أكتر من ${Math.round(ms / 1000)} ثانية.`);
+      e.status = 408; e.raw = `timeout ${ms}ms ${what}`;
+      rej(e);
+    }, ms);
+  });
+  return Promise.race([promise, timer]).finally(() => clearTimeout(t));
+}
+
+async function geminiGenerate(key, model, body, ms = 60000) {
+  const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const req = fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify(body),
-    }));
+      ...(ac ? { signal: ac.signal } : {}),
+    }).then(jsonOrThrow);
+  let j;
+  try { j = await withTimeout(req, ms, `Gemini ${model}`); } catch (e) { ac?.abort(); throw e; }
   const c = j.candidates?.[0];
   const text = (c?.content?.parts || []).map((x) => x.text || "").join("").trim();
   if (!text) throw new Error(c?.finishReason ? `الموديل وقف من غير رد (${c.finishReason}).` : "مفيش رد.");
@@ -198,7 +215,7 @@ export async function testGeminiSearch(cfg = loadAi()) {
 }
 
 // getNews: optional async () => [{title, url, source, date}] used when the provider can't search itself.
-export async function askAiWithSearch(system, question, cfg = loadAi(), getNews = null) {
+export async function askAiWithSearch(system, question, cfg = loadAi(), getNews = null, onStep = () => {}) {
   const p = cfg.provider, key = cfg.keys?.[p];
   if (!key) throw new Error("حط مفتاح الـ AI في الإعدادات الأول.");
   const model = modelOf(cfg);
@@ -207,8 +224,9 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
     let searchErr = groundingBlocked(key)?.err || "";
     if (!searchErr) {
       try {
+        onStep("بيجرّب بحث جوجل جوه Gemini…");
         const r = await tryModels([model, "gemini-2.5-flash"],
-          (m) => geminiGenerate(key, m, { ...base, tools: [{ google_search: {} }] }));
+          (m) => geminiGenerate(key, m, { ...base, tools: [{ google_search: {} }] }, 45000));
         const gm = r.c.groundingMetadata || {};
         const sources = (gm.groundingChunks || []).map((g) => g.web).filter(Boolean)
           .map((w) => ({ title: w.title || w.uri, url: w.uri }));
@@ -223,7 +241,9 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
     let groqErr = "";
     if (cfg.keys?.groq) {
       try {
-        const g = await groqResearch(cfg.keys.groq, question.split("\n\nقراءة البرنامج")[0]);
+        onStep("Groq بيدوّر في النت… (لحد دقيقة)");
+        const g = await withTimeout(groqResearch(cfg.keys.groq, question.split("\n\nقراءة البرنامج")[0]), 60000, "Groq");
+        onStep("Gemini بيحلل اللي Groq لقاه…");
         const sys = system + "\n\nالبحث اتعمل بأداة تانية (Groq) ورجّع ملاحظات البحث دي بمصادرها. حللها بعقلك: أنهي معلومة مهمة " +
           "وتأثيرها إيه، واربطها ببعض. متخترعش معلومات مش موجودة فيها، ولو استخدمت معلومات عامة قول ده.";
         const plainG = { systemInstruction: { parts: [{ text: sys }] },
@@ -237,7 +257,8 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
     // Plan C: we fetch the headlines ourselves (Android app) and the model analyzes them.
     let news = [], newsErr = groqErr ? `Groq: ${groqErr}` : "";
     if (getNews) {
-      try { news = await getNews(); } catch (e) { newsErr = [newsErr, e.message || String(e)].filter(Boolean).join(" | "); }
+      onStep("بيجيب الأخبار من Google News…");
+      try { news = await withTimeout(getNews(), 30000, "News"); } catch (e) { newsErr = [newsErr, e.message || String(e)].filter(Boolean).join(" | "); }
     }
     const note = news.length
       ? "\n\nالبحث جوه الموديل مش متاح، فالتطبيق جاب لك عناوين الأخبار دي من Google News (بالتاريخ والمصدر). " +
@@ -247,6 +268,7 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
         "واتكلم من معلوماتك العامة بس، ومتخترعش أخبار أو أرقام أو تواريخ حديثة.";
     const q2 = news.length ? `${question}\n\nعناوين الأخبار:\n${news.map((x, i) =>
       `${i + 1}. [${x.date || "?"}] ${x.title} (${x.source || "?"})`).join("\n")}` : question;
+    onStep(news.length ? `Gemini بيحلل ${news.length} خبر…` : "Gemini بيكتب رأيه من غير أخبار…");
     const plain = { systemInstruction: { parts: [{ text: system + note }] }, contents: [{ role: "user", parts: [{ text: q2 }] }] };
     const r = await tryModels([model, ...GEMINI_PLAIN_FALLBACKS], (m) => geminiGenerate(key, m, plain));
     return {
@@ -260,7 +282,7 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
     const messages = [{ role: "user", content: question }];
     let j;
     for (let turn = 0; turn < 4; turn++) {          // pause_turn = the server paused a long search: continue it
-      j = await jsonOrThrow(await fetch("https://api.anthropic.com/v1/messages", {
+      j = await withTimeout(fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
           "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01",
@@ -272,7 +294,7 @@ export async function askAiWithSearch(system, question, cfg = loadAi(), getNews 
           tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 6 }],
           ...(fb ? { fallbacks: "default" } : {}),
         }),
-      }));
+      }).then(jsonOrThrow), 150000, "Claude");
       if (j.stop_reason !== "pause_turn") break;
       messages.push({ role: "assistant", content: j.content });
     }
