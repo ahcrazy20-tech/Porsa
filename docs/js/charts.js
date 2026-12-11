@@ -15,7 +15,8 @@ export const SMA_LINES = [
 
 // Price chart: candles (or a line) + moving averages + horizontal levels.
 // bars: {d,o,h,l,c,sma20,sma50,sma200}; levels: [{v, label, kind: "sup"|"res"|"tgt"|"stp"}]
-export function priceChart(bars, { n = 130, levels = [], candles = true, title = "", unit = "" } = {}) {
+// pats: [[index in bars, code], ...]; patInfo: {code: {ar, bullish}} -> markers ▲ (bullish) / ▼ (bearish)
+export function priceChart(bars, { n = 130, levels = [], candles = true, title = "", unit = "", pats = [], patInfo = null } = {}) {
   const len = bars.c.length;
   const s = Math.max(0, len - n);
   const rows = [];
@@ -24,6 +25,12 @@ export function priceChart(bars, { n = 130, levels = [], candles = true, title =
       sma20: bars.sma20?.[i], sma50: bars.sma50?.[i], sma200: bars.sma200?.[i] });
   }
   if (rows.length < 2) return "";
+  if (patInfo) {
+    for (const [i, code] of pats) {
+      const k = i - s;
+      if (k >= 0 && k < rows.length && patInfo[code]) (rows[k].pats ||= []).push(code);
+    }
+  }
   const W = 360, H = 240, L = 6, R = 58, T = 10, B = 22;
   const vals = rows.flatMap((r) => [r.h, r.l]).filter(Number.isFinite);
   const lineVals = rows.flatMap((r) => SMA_LINES.map((m) => r[m.k])).filter(Number.isFinite);
@@ -63,6 +70,19 @@ export function priceChart(bars, { n = 130, levels = [], candles = true, title =
     return segs.filter((sg) => sg.length > 1).map((sg) => `<polyline class="${m.cls}" fill="none" points="${sg.join(" ")}"/>`).join("");
   }).join("");
 
+  // candle pattern markers (doji left out on purpose: too common to mean much)
+  let patSvg = "";
+  if (patInfo && candles) {
+    rows.forEach((r, i) => {
+      const ps = (r.pats || []).filter((c) => patInfo[c]?.bullish != null);
+      if (!ps.length) return;
+      const bull = ps.some((c) => patInfo[c].bullish), bear = ps.some((c) => !patInfo[c].bullish);
+      const x = X(i).toFixed(1);
+      if (bull) { const y = Math.min(Y(r.l) + 9, T + ph - 1); patSvg += `<path class="pm up" d="M${x},${y - 5} l4,6 h-8 z"/>`; }
+      if (bear) { const y = Math.max(Y(r.h) - 9, T + 1); patSvg += `<path class="pm dn" d="M${x},${y + 5} l4,-6 h-8 z"/>`; }
+    });
+  }
+
   // levels: dashed lines with labels in the right margin; labels pushed apart if they collide
   const lv = levels.filter((x) => Number.isFinite(x.v) && x.v > lo && x.v < hi).map((x) => ({ ...x, y: Y(x.v) })).sort((a, b) => a.y - b.y);
   for (let i = 1; i < lv.length; i++) if (lv[i].y - lv[i - 1].y < 12) lv[i].ly = (lv[i - 1].ly ?? lv[i - 1].y) + 12;
@@ -71,14 +91,15 @@ export function priceChart(bars, { n = 130, levels = [], candles = true, title =
   const last = rows[rows.length - 1];
   const lastY = Y(last.c);
   const id = "pc" + (++seq);
-  pending.push({ id, kind: "price", rows, X, Y, W, step, unit });
+  pending.push({ id, kind: "price", rows, X, Y, W, step, unit, patInfo });
   return `${title ? `<h3>${title}</h3>` : ""}
   <div class="legend">${candles ? `<span><i class="sw cu"></i>شمعة طالعة</span><span><i class="sw cd"></i>نازلة</span>` : ""}
+    ${patSvg ? `<span>▲▼ نمط شموع</span>` : ""}
     ${SMA_LINES.map((m) => `<span><i class="ln ${m.cls}"></i>${m.label}</span>`).join("")}</div>
   <div class="chart" id="${id}" dir="ltr">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="شارت السعر">
       ${ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/>`).join("")}
-      ${marks}${smaPaths}${levelSvg}
+      ${marks}${smaPaths}${patSvg}${levelSvg}
       ${ticks.map((v) => `<text class="axis" x="${L + 2}" y="${(Y(v) - 3).toFixed(1)}">${nf(v, pd(v))}</text>`).join("")}
       <text class="axis" x="${L}" y="${H - 6}">${esc(rows[0].d)}</text>
       <text class="axis" x="${W - R}" y="${H - 6}" text-anchor="end">${esc(last.d)}</text>
@@ -180,7 +201,8 @@ export function wireCharts() {
         const prev = c.rows[i - 1];
         const ch = prev ? (r.c / prev.c - 1) * 100 : null;
         tip.innerHTML = `${esc(r.d)}<br>إقفال ${nf(r.c, pd(r.c))}${c.unit}${ch != null ? ` (${pct(ch)})` : ""}<br>
-          <span class="muted">فتح ${nf(r.o, pd(r.o))} · أعلى ${nf(r.h, pd(r.h))} · أقل ${nf(r.l, pd(r.l))}</span>`;
+          <span class="muted">فتح ${nf(r.o, pd(r.o))} · أعلى ${nf(r.h, pd(r.h))} · أقل ${nf(r.l, pd(r.l))}</span>
+          ${c.patInfo && r.pats ? `<br><b>${r.pats.map((k) => esc(c.patInfo[k]?.ar || k)).join("، ")}</b>` : ""}`;
       } else {
         tip.innerHTML = `${esc(r.d)} · RSI ${nf(r.v, 0)}`;
       }

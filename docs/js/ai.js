@@ -124,6 +124,75 @@ export async function askAi(system, messages, cfg = loadAi()) {
   return text;
 }
 
+// Independent view with web search. Returns {text, sources: [{title, url}], searchHtml}.
+// Gemini: Google Search grounding. Claude: the web_search server tool. OpenAI: not supported here.
+export const canSearch = (cfg = loadAi()) => aiReady(cfg) && cfg.provider !== "openai";
+
+export async function askAiWithSearch(system, question, cfg = loadAi()) {
+  const p = cfg.provider, key = cfg.keys?.[p];
+  if (!key) throw new Error("حط مفتاح الـ AI في الإعدادات الأول.");
+  const model = modelOf(cfg);
+  if (p === "gemini") {
+    const j = await jsonOrThrow(await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: question }] }],
+          tools: [{ google_search: {} }],
+        }),
+      }));
+    const c = j.candidates?.[0];
+    const text = (c?.content?.parts || []).map((x) => x.text || "").join("").trim();
+    if (!text) throw new Error(c?.finishReason ? `الموديل وقف من غير رد (${c.finishReason}).` : "مفيش رد.");
+    const gm = c.groundingMetadata || {};
+    const sources = (gm.groundingChunks || []).map((g) => g.web).filter(Boolean)
+      .map((w) => ({ title: w.title || w.uri, url: w.uri }));
+    return { text, sources: dedupe(sources), searchHtml: gm.searchEntryPoint?.renderedContent || "" };
+  }
+  if (p === "claude") {
+    const fb = /^claude-(fable-5-[12]|opus-5|sonnet-5-5)/.test(model);
+    const messages = [{ role: "user", content: question }];
+    let j;
+    for (let turn = 0; turn < 4; turn++) {          // pause_turn = the server paused a long search: continue it
+      j = await jsonOrThrow(await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01",
+          "anthropic-dangerous-direct-browser-access": "true",
+          ...(fb ? { "anthropic-beta": "server-side-fallback-2026-07-01" } : {}),
+        },
+        body: JSON.stringify({
+          model, max_tokens: 16000, system, messages,
+          tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 6 }],
+          ...(fb ? { fallbacks: "default" } : {}),
+        }),
+      }));
+      if (j.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: j.content });
+    }
+    if (j.stop_reason === "refusal") throw new Error("Claude رفض يرد على السؤال ده.");
+    const blocks = j.content || [];
+    const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+    if (!text) throw new Error("مفيش رد.");
+    const sources = [];
+    for (const b of blocks) {
+      for (const ci of b.citations || []) if (ci.url) sources.push({ title: ci.title || ci.url, url: ci.url });
+      if (b.type === "web_search_tool_result" && Array.isArray(b.content)) {
+        for (const r of b.content) if (r.url) sources.push({ title: r.title || r.url, url: r.url });
+      }
+    }
+    return { text, sources: dedupe(sources).slice(0, 12), searchHtml: "" };
+  }
+  throw new Error("البحث في النت شغال مع Gemini أو Claude بس. غيّر المزوّد من الإعدادات.");
+}
+
+function dedupe(list) {
+  const seen = new Set();
+  return list.filter((x) => x.url && /^https:\/\//.test(x.url) && !seen.has(x.url) && seen.add(x.url));
+}
+
 // Tiny, safe markdown: escape everything, then bold, headings and bullets.
 export function mdLite(s) {
   const e = String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

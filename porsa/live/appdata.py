@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .. import backtest, config, indicators, quality, scoring, storage
+from .. import backtest, config, indicators, patterns, quality, scoring, storage
 from ..research import panel, strategies
 
 SCHEMA_VERSION = 1
@@ -159,6 +159,7 @@ def stock_file(sym: str, name: str, scored: dict | None, excluded: str, signal: 
         "f5": None,
         "ranges": forward_ranges(close, now_above, above200 if now_above is not None else None),
         "bars": _bars(d, BARS),
+        "pat": patterns.recent_events(d, BARS),     # [[index in bars, pattern code], ...]
     }
     if scored:
         out["score"] = {"total": _r(scored["score"], 1),
@@ -201,6 +202,7 @@ def gold_file(conn) -> dict | None:
         "levels": {"support": _r(support, 2), "resistance": _r(resistance, 2)},
         "ranges": forward_ranges(close, now_above, above200),
         "bars": _bars(d, GOLD_BARS, volume=False),
+        "pat": patterns.recent_events(d, GOLD_BARS),
         "egp": None,
     }
     fx = storage.load_benchmark(conn, "USDEGP")
@@ -259,6 +261,13 @@ def build(conn, out_dir: Path) -> dict:
                       "tb": doc["f5"]["to_breakout_pct"] if doc["f5"] else None,
                       "lr": doc["f5"]["liq_rank"] if doc["f5"] else None})
     index.sort(key=lambda r: r["s"])
+    pstats = patterns.forward_stats(p)
+    pstats.update({"schema_version": SCHEMA_VERSION, "data_date": str(p.dates[-1].date()),
+                   "names": {k: {"ar": v[0], "en": v[1], "bullish": v[2]} for k, v in patterns.PATTERNS.items()},
+                   "note": "forward % move from the pattern day's close, liquid stocks (>= 1M EGP/day), "
+                           "before costs; opens in this data are often just the previous close"})
+    (out_dir / "patterns.json").write_text(
+        json.dumps(pstats, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     gold = gold_file(conn)
     if gold:
         (out_dir / "gold.json").write_text(
