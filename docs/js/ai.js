@@ -31,7 +31,10 @@ export function loadAi() {
     return { provider: "gemini", keys: {}, models: {} };
   }
 }
-export function saveAi(cfg) { localStorage.setItem(LS_AI, JSON.stringify(cfg)); }
+export function saveAi(cfg) {
+  localStorage.setItem(LS_AI, JSON.stringify(cfg));
+  localStorage.removeItem("porsa.ai.nogrnd");     // settings changed (new key, billing on…): try Google Search again
+}
 export function aiReady(cfg = loadAi()) { return !!cfg.keys?.[cfg.provider]; }
 export const modelOf = (cfg, p = cfg.provider) => cfg.models?.[p] || PROVIDERS[p].defaultModel;
 
@@ -176,6 +179,21 @@ function groundingBlocked(key) {
 }
 function markGroundingBlocked(key, err) {
   try { localStorage.setItem(NOGRND, JSON.stringify({ day: today(), k: key.slice(-6), err })); } catch { /* ignore */ }
+}
+
+// Settings check: can this Gemini key use Google Search? Returns {ok, model, err}.
+export async function testGeminiSearch(cfg = loadAi()) {
+  const key = cfg.keys?.gemini, model = modelOf(cfg, "gemini");
+  try {
+    const r = await geminiGenerate(key, model, {
+      contents: [{ role: "user", parts: [{ text: "Search the web: what is the latest EGX30 index close? One short line." }] }],
+      tools: [{ google_search: {} }],
+    });
+    const n = (r.c.groundingMetadata?.groundingChunks || []).length;
+    return { ok: n > 0, model, err: n ? "" : "الموديل رد من غير ما يبحث." };
+  } catch (e) {
+    return { ok: false, model, err: `${e.status || ""} ${(e.raw || e.message || "").slice(0, 220)}`.trim() };
+  }
 }
 
 // getNews: optional async () => [{title, url, source, date}] used when the provider can't search itself.

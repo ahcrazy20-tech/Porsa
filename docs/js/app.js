@@ -10,7 +10,7 @@ import {
   AI_SEARCH_SYSTEM, searchQuestion,
 } from "./explain.js";
 import { fetchNews } from "./news.js";
-import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, canSearch, mdLite } from "./ai.js";
+import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, canSearch, mdLite } from "./ai.js";
 import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
 import { BUILD } from "./version.js";
 
@@ -811,10 +811,11 @@ function viewSettings() {
     ${p === "gemini" ? `<div class="small muted"><b>تختار أنهي موديل؟</b><ul>
       <li><span class="ltr">gemini-2.5-flash</span>: <b>المجاني اللي بيدوّر في جوجل</b>. ده الافتراضي وأحسن اختيار ببلاش.</li>
       <li>الموديلات اللي فيها <span class="ltr">pro</span> أو الأحدث (3.x): تحليل أعمق، بس البحث بيها محتاج تفعّل الدفع (Billing) في حساب Google AI Studio.</li>
-      <li>لو الموديل اللي اخترته مش متاح مجاناً، التطبيق بيجرّب لوحده موديل مجاني وبيقولك استخدم أنهي.</li></ul></div>` : ""}
+      <li>لو الموديل اللي اخترته مش متاح مجاناً، التطبيق بيجرّب لوحده موديل مجاني وبيقولك استخدم أنهي.</li>
+      <li><b>البحث في جوجل جوه Gemini</b>: جوجل دلوقتي بيطلب تفعيل الدفع (Billing) في المشروع علشان البحث يشتغل، حتى لو هتفضل في الحد المجاني. دوس "جرّب المفتاح" تعرف مفتاحك يقدر يبحث ولا لأ. لو مش متاح، التطبيق بيجيب الأخبار من Google News بداله.</li></ul></div>` : ""}
     <div class="btns"><button class="btn" id="ai-save">احفظ</button><button class="btn ghost" id="ai-test">جرّب المفتاح</button>
       <button class="btn ghost" id="ai-models">هات الموديلات</button><button class="btn danger" id="ai-del">امسح المفتاح</button></div>
-    ${state.aiMsg ? `<p class="small ${state.aiMsg.ok ? "good" : "bad"}">${esc(state.aiMsg.text)}</p>` : ""}
+    ${state.aiMsg ? `<p class="small ${state.aiMsg.ok ? "good" : "bad"}" style="white-space:pre-line">${esc(state.aiMsg.text)}</p>` : ""}
     <p class="small muted">المفتاح بيتحفظ على الموبايل ده بس، وبيروح للشركة اللي اخترتها بس. مش بيترفع على GitHub ولا بيتشارك مع حد. متبعتهوش لحد.</p>
   </div>
   <div class="card"><h3>إزاي تجيب مفتاح Gemini ببلاش (5 دقايق)</h3><ol>
@@ -1108,7 +1109,13 @@ async function aiSettingsAction(id) {
       state.aiMsg = { ok: true, text: `لقيت ${state.modelList[p].length} موديل. اختار واحد ودوس احفظ.` };
     } else {
       const r = await askAi("Reply in Egyptian Arabic, one short sentence.", [{ role: "user", text: "قول: المفتاح شغال" }], cfg);
-      state.aiMsg = { ok: true, text: `شغال ✓ (${modelOf(loadAi()) || "auto"}): ${r.slice(0, 80)}` };
+      let text = `المفتاح شغال ✓ (${modelOf(loadAi()) || "auto"}): ${r.slice(0, 80)}`;
+      if (p === "gemini") {
+        const t = await testGeminiSearch(cfg);
+        text += t.ok ? `\nالبحث في جوجل: شغال ✓ (${t.model})`
+          : `\nالبحث في جوجل: مش متاح على المفتاح ده (${t.model}). جوجل بيقول ليه: ${t.err}`;
+      }
+      state.aiMsg = { ok: true, text };
     }
   } catch (err) {
     state.aiMsg = { ok: false, text: `مش شغال: ${err.message}` };
