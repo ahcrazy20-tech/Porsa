@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRss, newsQueries, coreName, isRelevant } from "../../docs/js/news.js";
+import { parseRss, newsQueries, coreName, isRelevant, eventType } from "../../docs/js/news.js";
 
 const xml = `<?xml version="1.0"?><rss><channel><title>x</title>
 <item><title>أرباح البنك التجاري الدولي ترتفع - مصراوي</title><link>https://news.google.com/rss/articles/abc?oc=5</link>
@@ -44,4 +44,12 @@ test("isRelevant drops headlines that don't name the company", () => {
   assert.equal(isRelevant({ title: "سهم العرب للتنمية والاستثمار العقاري يرتفع 5%" }, doc, ar), true);
   assert.equal(isRelevant({ title: "ADRI shares jump on EGX" }, doc, ar), true);
   assert.equal(isRelevant({ title: "Arab Development & Real Estate Investment posts profit" }, doc, ar), true);
+});
+
+test("eventType finds corporate events in headlines", () => {
+  assert.equal(eventType("البنك يوزع كوبون 2 جنيه للسهم"), "توزيعات");
+  assert.equal(eventType("ارتفاع صافي أرباح الشركة 30% في 9 أشهر"), "نتايج أعمال");
+  assert.equal(eventType("موعد انعقاد الجمعية العامة العادية"), "جمعية عمومية");
+  assert.equal(eventType("CIB announces bonus shares"), "أسهم مجانية/تجزئة");
+  assert.equal(eventType("السهم يرتفع 5%"), null);
 });

@@ -108,3 +108,20 @@ def test_pattern_files(tmp_path):
     assert st["baseline"]["5"]["n"] > 0
     s = json.loads((out / "stocks" / "S1.json").read_text())
     assert all(0 <= i < len(s["bars"]["c"]) for i, _ in s["pat"])
+
+
+def test_market_block_and_relative_strength(tmp_path):
+    conn = _db(tmp_path)
+    egx = _bars(600, start=10000, seed=11, drift=0.001).drop(columns="volume")
+    storage.save_benchmark(conn, "EGX30", egx, "test")
+    fx = _bars(600, start=30, seed=10).drop(columns="volume")
+    storage.save_benchmark(conn, "USDEGP", fx, "test")
+    out = tmp_path / "app"
+    appdata.build(conn, out)
+    idx = json.loads((out / "index.json").read_text())
+    m = idx["market"]
+    assert m["regime"] in ("up", "down", "mixed") and m["usdegp"]["last"] > 0
+    assert set(m["hist"]) == {"up", "down", "mixed"}
+    s = json.loads((out / "stocks" / "S0.json").read_text())
+    assert 0 <= s["rs"]["pctile"] <= 100 and s["rs"]["days"] == 60
+    assert all(r["rs"] is not None for r in idx["stocks"])

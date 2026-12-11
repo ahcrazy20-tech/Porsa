@@ -74,6 +74,23 @@ export function rangeText(r, h, base, unit = "") {
 }
 
 // Compact text the AI gets. Only numbers we computed; the AI must not invent prices.
+const REG_AR = { up: "صاعد", down: "هابط", mixed: "متذبذب" };
+
+// Market regime in plain words + what history says. m = index.json "market".
+export function marketText(m) {
+  if (!m) return "";
+  const where = m.above_sma200 ? `فوق متوسط الـ200 يوم بـ ${Math.abs(m.dist_pct)}%` : `تحت متوسط الـ200 يوم بـ ${Math.abs(m.dist_pct)}%`;
+  return `EGX30 ${where}، ومتوسطه ${m.sma200_rising ? "طالع" : "نازل"} = السوق ${REG_AR[m.regime] || m.regime}.`;
+}
+export const regimeAr = (r) => REG_AR[r] || r;
+
+// Relative strength line. rs = {ret, vs_egx30, pctile, days}
+export function rsText(rs) {
+  if (!rs) return "";
+  const lvl = rs.pctile >= 80 ? "من أقوى الأسهم" : rs.pctile >= 60 ? "أقوى من أغلب السوق" : rs.pctile >= 40 ? "في نص السوق" : rs.pctile >= 20 ? "أضعف من أغلب السوق" : "من أضعف الأسهم";
+  return `في آخر ${rs.days} يوم: ${rs.ret > 0 ? "+" : ""}${rs.ret}% (${rs.vs_egx30 > 0 ? "أحسن" : "أسوأ"} من EGX30 بـ ${Math.abs(rs.vs_egx30)}%). أقوى من ${rs.pctile}% من الأسهم: ${lvl}.`;
+}
+
 export function aiContext(kind, doc, extra = {}) {
   const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] != null).map((k) => [k, o[k]]));
   const lastBars = (n) => {
@@ -87,6 +104,7 @@ export function aiContext(kind, doc, extra = {}) {
     last_20_closes: lastBars(20),
   };
   if (kind === "stock") {
+    if (doc.rs) ctx.relative_strength_60d = doc.rs;
     ctx.score = doc.score && pick(doc.score, ["total", "trend", "momentum", "macd", "volume", "setup"]);
     ctx.score_note = "Our backtest (2015-2026, real costs) found this score alone has NO edge after costs.";
     ctx.f5_breakout_strategy = doc.f5;

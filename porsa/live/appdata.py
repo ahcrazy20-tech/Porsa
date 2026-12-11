@@ -224,6 +224,54 @@ def gold_file(conn) -> dict | None:
     return out
 
 
+def market_block(conn, p) -> dict | None:
+    """Market regime (EGX30 vs its 200-day average), breadth, USD/EGP, and how stocks did
+    historically in each regime (median 20-day forward move of all stocks, before costs)."""
+    egx = panel.benchmark_series(conn, "EGX30", p.dates)
+    if egx is None or egx.notna().sum() < 260:
+        return None
+    sma200 = egx.rolling(200).mean()
+    last = egx.iloc[-1]
+    above = bool(last > sma200.iloc[-1])
+    rising = bool(sma200.iloc[-1] > sma200.iloc[-21])
+    regime = "up" if above and rising else "down" if not above and not rising else "mixed"
+    stock_sma200 = p.close.rolling(200, min_periods=150).mean()
+    valid = stock_sma200.iloc[-1].notna()
+    breadth = float((p.close.iloc[-1][valid] > stock_sma200.iloc[-1][valid]).mean() * 100) if valid.any() else None
+    # history: in which regime did stocks do better over the next 20 days?
+    fwd = (p.close.shift(-20) / p.close - 1).clip(-0.6, 0.6) * 100
+    med = fwd.median(axis=1)
+    up_days = (egx > sma200) & (sma200 > sma200.shift(20))
+    down_days = (egx <= sma200) & (sma200 <= sma200.shift(20))
+    hist = {}
+    for k, m in (("up", up_days), ("down", down_days), ("mixed", ~up_days & ~down_days & sma200.notna())):
+        x = med[m & med.notna()]
+        hist[k] = {"days": int(len(x)), "median_20d": _r(x.mean(), 2) if len(x) else None,
+                   "pos_share": _r((x > 0).mean() * 100, 1) if len(x) else None}
+    out = {"egx30": _r(last, 2), "sma200": _r(sma200.iloc[-1], 2), "above_sma200": above,
+           "dist_pct": _r((last / sma200.iloc[-1] - 1) * 100, 2), "sma200_rising": rising,
+           "chg20": _chg(egx, 20), "chg60": _chg(egx, 60), "regime": regime,
+           "breadth_above200_pct": _r(breadth, 1), "hist": hist}
+    fx = panel.benchmark_series(conn, "USDEGP", p.dates)
+    if fx is not None and fx.notna().any():
+        out["usdegp"] = {"last": _r(fx.iloc[-1], 4), "chg20": _chg(fx, 20), "chg60": _chg(fx, 60),
+                         "chg250": _chg(fx, 250)}
+    return out
+
+
+def rel_strength(conn, p, days: int = 60) -> dict:
+    """Each stock's move over `days` minus EGX30's, and its percentile (0-100) among all stocks."""
+    egx = panel.benchmark_series(conn, "EGX30", p.dates)
+    if len(p.dates) <= days:
+        return {}
+    r = (p.close.iloc[-1] / p.close.iloc[-1 - days] - 1) * 100
+    r = r[r.notna()]
+    base = float((egx.iloc[-1] / egx.iloc[-1 - days] - 1) * 100) if egx is not None else 0.0
+    rank = r.rank(pct=True) * 100
+    return {sym: {"ret": _r(r[sym], 2), "vs_egx30": _r(r[sym] - base, 2), "pctile": int(round(rank[sym])),
+                  "days": days} for sym in r.index}
+
+
 def build(conn, out_dir: Path) -> dict:
     """Write all app files. Returns a short summary."""
     out_dir = Path(out_dir)
@@ -233,6 +281,8 @@ def build(conn, out_dir: Path) -> dict:
     hist = backtest.hist_win_rates()
     p = panel.build(conn)
     f5 = f5_status(p)
+    market = market_block(conn, p)
+    rs = rel_strength(conn, p)
     srows = {r["symbol"]: r for r in scores.to_dict("records")} if "symbol" in scores else {}
     index, written = [], 0
     for sym in p.close.columns:
@@ -249,6 +299,7 @@ def build(conn, out_dir: Path) -> dict:
         signal = sr.get("signal") or ""
         f = f5.loc[sym] if sym in f5.index else None
         doc = stock_file(sym, names.get(sym, ""), scored, excluded, signal, full, f, hist)
+        doc["rs"] = rs.get(sym)
         (out_dir / "stocks" / f"{sym}.json").write_text(
             json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
         written += 1
@@ -259,7 +310,8 @@ def build(conn, out_dir: Path) -> dict:
                       "rsi": doc["ind"]["rsi"], "tr": doc["ind"]["trend"], "sg": signal, "ex": excluded,
                       "f5": bool(doc["f5"]["signal"]) if doc["f5"] else False,
                       "tb": doc["f5"]["to_breakout_pct"] if doc["f5"] else None,
-                      "lr": doc["f5"]["liq_rank"] if doc["f5"] else None})
+                      "lr": doc["f5"]["liq_rank"] if doc["f5"] else None,
+                      "rs": rs[sym]["pctile"] if sym in rs else None})
     index.sort(key=lambda r: r["s"])
     pstats = patterns.forward_stats(p)
     pstats.update({"schema_version": SCHEMA_VERSION, "data_date": str(p.dates[-1].date()),
@@ -284,7 +336,7 @@ def build(conn, out_dir: Path) -> dict:
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "data_date": str(p.dates[-1].date()), "count": len(index), "gold": bool(gold),
             "score_note": "phase 3 backtest: the score alone had no edge after costs",
-            "stocks": index}
+            "market": market, "stocks": index}
     (out_dir / "index.json").write_text(
         json.dumps(meta, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     return {"stocks": written, "gold": bool(gold), "data_date": meta["data_date"], "out": str(out_dir)}
