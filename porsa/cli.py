@@ -250,11 +250,12 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
     parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest",
-                                            "benchmarks", "research", "daily", "telegram-test"])
+                                            "benchmarks", "research", "daily", "appdata", "telegram-test"])
     parser.add_argument("--stage", choices=["dev", "holdout", "validate"], default="dev",
                         help="research: development period or holdout")
     parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
     parser.add_argument("--symbols", nargs="+", help="only these tickers, e.g. COMI ETEL")
+    parser.add_argument("--out", help="appdata: output folder (default app-data/)")
     parser.add_argument("--no-send", action="store_true", help="daily: do not send to Telegram")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
@@ -289,6 +290,14 @@ def _main(argv: list[str] | None = None) -> int:
 
     if args.command == "daily":
         _daily(conn, send=not args.no_send)
+        return 0
+
+    if args.command == "appdata":
+        import warnings
+
+        from .live import appdata
+        warnings.filterwarnings("ignore")
+        print(appdata.build(conn, args.out or config.APP_DATA_DIR))
         return 0
 
     if args.command == "research":

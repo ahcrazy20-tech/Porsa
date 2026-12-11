@@ -128,6 +128,9 @@ BENCHMARKS = {
     "EGX70EWI": ("EGX70EWI", "EGX"),
     "EGX100EWI": ("EGX100EWI", "EGX"),
     "USDEGP": ("USDEGP", "FX_IDC"),
+    # Gold spot in USD per troy ounce, for the app's gold page (not used by
+    # any strategy).
+    "XAUUSD": ("XAUUSD", "OANDA"),
 }
 
 # --- Phase 3b: what idle cash earns ---
@@ -160,6 +163,8 @@ PAPER_STATE = Path(os.environ.get("PORSA_PAPER", DATA_DIR / "paper" / "portfolio
 PAPER_START_EQUITY = 100_000.0
 # JSON read by the phone dashboard (served from the repo, see PROJECT_STATUS.md).
 LATEST_JSON = Path(os.environ.get("PORSA_LATEST_JSON", ROOT_DIR / "docs" / "data" / "latest.json"))
+# Files for the app's "any stock" and gold pages (pushed to the app-data branch).
+APP_DATA_DIR = Path(os.environ.get("PORSA_APP_DATA", ROOT_DIR / "app-data"))
 # Telegram bot (set as GitHub secrets, never in the code).
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")

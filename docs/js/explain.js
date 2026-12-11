@@ -1,0 +1,104 @@
+// Plain-Arabic reading of the numbers in a stock / gold file. Pure functions (tested in tests/app).
+// Rule: describe what the numbers say about the PAST and NOW. Never promise a future price.
+
+export const SCORE_LABELS = { trend: "الاتجاه", momentum: "الزخم (RSI)", macd: "MACD", volume: "الحجم", setup: "الهدف/الوقف" };
+
+export function rsiText(rsi) {
+  if (rsi == null) return "مفيش بيانات كفاية.";
+  if (rsi >= 80) return "عالي جدًا: السهم طالع جامد ومشدود. الشراء هنا غالبًا متأخر، وارد يهدى أو يصحح.";
+  if (rsi >= 70) return "فوق 70 (تشبع شراء): قوة، بس الدخول متأخر شوية.";
+  if (rsi >= 50) return "بين 50 و70: زخم صحي لفوق.";
+  if (rsi >= 30) return "بين 30 و50: ضعيف شوية، المشترين مش مسيطرين.";
+  return "تحت 30 (تشبع بيع): نزل جامد. مش معناها إنه هيرتد: في السوق المصري الشراء في النزول خسر في الاختبار.";
+}
+
+export function trendText(t) {
+  return {
+    up: "صاعد: السعر فوق متوسط 50، ومتوسط 50 فوق متوسط 200.",
+    down: "هابط: السعر تحت متوسط 50، ومتوسط 50 تحت متوسط 200.",
+    mixed: "متلخبط: المتوسطات مش متفقة على اتجاه واحد.",
+    unknown: "التاريخ قصير، فمفيش متوسط 200 لسه.",
+  }[t] || "—";
+}
+
+export function macdText(ind) {
+  if (ind?.macd_hist == null) return "مفيش بيانات كفاية.";
+  const pos = ind.macd_hist > 0;
+  const rising = ind.macd_hist_prev != null && ind.macd_hist > ind.macd_hist_prev;
+  const cross = ind.macd_hist_prev != null && (ind.macd_hist > 0) !== (ind.macd_hist_prev > 0);
+  if (cross) return pos ? "لسه عامل تقاطع لفوق (إشارة إيجابية بدري)." : "لسه عامل تقاطع لتحت (إشارة سلبية).";
+  if (pos) return rising ? "فوق الصفر وبيزيد: الزخم بيقوى." : "فوق الصفر بس بيقل: الزخم بيهدى.";
+  return rising ? "تحت الصفر بس بيتحسن." : "تحت الصفر وبيضعف.";
+}
+
+export function volumeText(r) {
+  if (r == null) return "—";
+  if (r >= 1.5) return `حجم التداول النهارده ${r.toFixed(1)}× المتوسط: اهتمام عالي.`;
+  if (r >= 1) return "حجم التداول حوالين المتوسط.";
+  return `حجم التداول ضعيف (${r.toFixed(1)}× المتوسط).`;
+}
+
+export function atrText(atrPct) {
+  if (atrPct == null) return "—";
+  return `السهم بيتحرك في المتوسط حوالي ${atrPct.toFixed(1)}% في اليوم (ATR).${atrPct >= 4 ? " ده تذبذب عالي: خلّي الكمية أصغر." : ""}`;
+}
+
+export function rrText(rr) {
+  if (rr == null) return "—";
+  if (rr >= 2) return "المكسب المحتمل ضعف الخسارة المحتملة أو أكتر.";
+  if (rr >= 1.5) return "مقبول.";
+  return "ضعيف: الهدف قريب أوي مقارنة بالوقف. الصفقة متستاهلش دلوقتي.";
+}
+
+// F5 breakout checklist: [{ok, text}]
+export function f5Checklist(f5, rules = {}) {
+  if (!f5) return [];
+  const n = f5.days || rules.breakout_days || 55;
+  return [
+    { ok: f5.liquid_top50, text: `من أعلى 50 سهم في السيولة${f5.liq_rank ? ` (ترتيبه ${f5.liq_rank})` : ""}` },
+    { ok: f5.above_sma200, text: "السعر فوق متوسط 200" },
+    { ok: f5.sma50_above_200, text: "متوسط 50 فوق متوسط 200" },
+    { ok: f5.breakout, text: f5.breakout ? `قفل فوق أعلى سعر في آخر ${n} يوم` :
+      `محتاج يقفل فوق ${fmtP(f5.prior_high)} (أعلى سعر في آخر ${n} يوم${f5.to_breakout_pct != null ? `، أعلى بـ ${f5.to_breakout_pct.toFixed(1)}%` : ""})` },
+    { ok: f5.volume_ok, text: `حجم تداول 1.5× المتوسط أو أكتر${f5.vol_ratio != null ? ` (النهارده ${f5.vol_ratio.toFixed(1)}×)` : ""}` },
+  ];
+}
+
+const fmtP = (x) => (x == null ? "—" : (+x).toLocaleString("en-US", { maximumFractionDigits: x >= 100 ? 2 : 3 }));
+
+// One honest sentence about a historical range row.
+export function rangeText(r, h, base, unit = "") {
+  if (!r) return "";
+  const p = (x) => (base ? ` (حوالي ${fmtP(base * (1 + x / 100))}${unit})` : "");
+  return `في الماضي، بعد ${h} يوم تداول: 8 من كل 10 مرات كان السعر بين ${r.p10.toFixed(1)}%${p(r.p10)} و ${r.p90 >= 0 ? "+" : ""}${r.p90.toFixed(1)}%${p(r.p90)}، وطلع في ${Math.round(r.up_pct)}% من المرات.`;
+}
+
+// Compact text the AI gets. Only numbers we computed; the AI must not invent prices.
+export function aiContext(kind, doc, extra = {}) {
+  const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] != null).map((k) => [k, o[k]]));
+  const lastBars = (n) => {
+    const b = doc.bars; if (!b) return [];
+    const s = Math.max(0, b.c.length - n);
+    return b.d.slice(s).map((d, i) => [d, b.c[s + i]]);
+  };
+  const ctx = {
+    kind, symbol: doc.symbol, name: doc.name, data_date: doc.date, close: doc.close, change_pct: doc.chg,
+    indicators: doc.ind, levels: doc.levels, ranges_past_moves_pct: doc.ranges,
+    last_20_closes: lastBars(20),
+  };
+  if (kind === "stock") {
+    ctx.score = doc.score && pick(doc.score, ["total", "trend", "momentum", "macd", "volume", "setup"]);
+    ctx.score_note = "Our backtest (2015-2026, real costs) found this score alone has NO edge after costs.";
+    ctx.f5_breakout_strategy = doc.f5;
+    ctx.f5_note = "F5 = our breakout strategy. Its backtest edge was overstated: the data's open price was fake (= previous close).";
+  }
+  if (kind === "gold" && doc.egp) ctx.egypt = pick(doc.egp, ["usdegp", "gram24", "gram21", "gram18", "chg21"]);
+  return JSON.stringify({ ...ctx, ...extra });
+}
+
+export const AI_SYSTEM = `You are a careful market tutor inside a personal Egyptian stock app (EGX) used by a beginner.
+Answer in Egyptian Arabic (عامية مصرية), short and clear, with simple headings or bullets. Technical terms can stay in English.
+Use ONLY the numbers given in the JSON context. Never invent prices, news, earnings or events. If something is not in the data, say you don't know it.
+Never promise a future price. Talk in scenarios and probabilities: "لو كسر كذا... / لو نزل تحت كذا...", and use the past-move ranges given.
+Be blunt about weak setups and risks. Explain each indicator in one simple line so the user learns.
+End with one line: "ده تعليم وتحليل، مش نصيحة شراء أو بيع."`;

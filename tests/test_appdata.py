@@ -1,0 +1,77 @@
+"""Files for the app's stock and gold pages: well formed, no NaN, sane numbers."""
+import json
+
+import numpy as np
+import pandas as pd
+
+from porsa import storage
+from porsa.live import appdata
+
+
+def _bars(n, start=10.0, seed=1, drift=0.0005):
+    rng = np.random.default_rng(seed)
+    d = pd.bdate_range("2020-01-01", periods=n)
+    c = start * np.exp(np.cumsum(rng.normal(drift, 0.015, n)))
+    o = c * np.exp(rng.normal(0, 0.005, n))
+    return pd.DataFrame({"date": [x.date() for x in d], "open": o, "high": np.maximum(o, c) * 1.01,
+                         "low": np.minimum(o, c) * 0.99, "close": c,
+                         "volume": rng.uniform(2e5, 6e5, n)})
+
+
+def _db(tmp_path, n_stocks=4, n=600):
+    conn = storage.connect(tmp_path / "t.db")
+    storage.upsert_symbols(conn, pd.DataFrame({"symbol": [f"S{k}" for k in range(n_stocks)],
+                                               "name": [f"Stock {k}" for k in range(n_stocks)]}))
+    for k in range(n_stocks):
+        storage.save_prices(conn, f"S{k}", _bars(n, seed=k), "test")
+    return conn
+
+
+def test_forward_ranges_percentiles_are_ordered():
+    c = pd.Series(_bars(800)["close"].to_numpy())
+    r = appdata.forward_ranges(c)
+    assert set(r) == {"5", "20", "60"}
+    for row in r.values():
+        assert row["p10"] <= row["p25"] <= row["p50"] <= row["p75"] <= row["p90"]
+        assert 0 <= row["up_pct"] <= 100
+    assert r["60"]["p90"] - r["60"]["p10"] > r["5"]["p90"] - r["5"]["p10"]   # longer = wider
+
+
+def test_forward_ranges_too_short_gives_nothing():
+    assert appdata.forward_ranges(pd.Series(np.linspace(1, 2, 100))) == {}
+
+
+def test_build_writes_valid_files(tmp_path):
+    conn = _db(tmp_path)
+    gold = _bars(700, start=1800, seed=9).drop(columns="volume")
+    storage.save_benchmark(conn, "XAUUSD", gold, "test")
+    fx = _bars(700, start=30, seed=10).drop(columns="volume")
+    storage.save_benchmark(conn, "USDEGP", fx, "test")
+    out = tmp_path / "app"
+    res = appdata.build(conn, out)
+    assert res["stocks"] == 4 and res["gold"]
+
+    idx = json.loads((out / "index.json").read_text())
+    assert idx["count"] == 4 and [r["s"] for r in idx["stocks"]] == ["S0", "S1", "S2", "S3"]
+    s = json.loads((out / "stocks" / "S0.json").read_text())
+    assert s["name"] == "Stock 0" and len(s["bars"]["c"]) == appdata.BARS
+    assert s["close"] == round(s["bars"]["c"][-1], 4)
+    assert s["score"]["total"] == sum(s["score"][k] for k in s["score"]["max"])
+    assert set(s["f5"]) >= {"signal", "breakout", "above_sma200", "prior_high", "to_breakout_pct"}
+    assert s["levels"]["stop"] < s["close"]
+
+    g = json.loads((out / "gold.json").read_text())
+    assert g["symbol"] == "XAUUSD" and "v" not in g["bars"]
+    oz, rate = gold["close"].iloc[-1], fx["close"].iloc[-1]
+    assert abs(g["egp"]["gram24"] - oz * rate / appdata.TROY_OZ_G) < 0.01
+    assert abs(g["egp"]["gram21"] - g["egp"]["gram24"] * 21 / 24) < 0.01
+    assert g["ranges"]["20"]["same_trend"]["n"] > 0
+    # strict JSON: no NaN anywhere (the app's JSON.parse would fail)
+    for f in [out / "gold.json", out / "index.json", *sorted((out / "stocks").glob("*.json"))]:
+        json.loads(f.read_text(), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+
+
+def test_no_gold_data_is_fine(tmp_path):
+    conn = _db(tmp_path, n_stocks=2)
+    res = appdata.build(conn, tmp_path / "app")
+    assert not res["gold"] and not (tmp_path / "app" / "gold.json").exists()
