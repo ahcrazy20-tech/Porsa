@@ -76,6 +76,8 @@ def format_report(out: dict) -> str:
         else:
             lines += ["", "🚀 بدأنا المحفظة الورقية النهارده. أول شراء بكرة لو فيه إشارات."]
 
+    lines += _g6_lines(out.get("g6"), out.get("cash_rate_pct"))
+
     st = out["strategy"]["stats"]
     if st.get("trades"):
         lines += ["", f"<i>تاريخيًا ({st['trades']} صفقة): نسبة نجاح {_n(st['win_rate_pct'], 0)}%، "
@@ -83,6 +85,40 @@ def format_report(out: dict) -> str:
                       f"احتمالات مش وعود.</i>"]
     msg = "\n".join(lines)
     return msg if len(msg) <= MAX_LEN else msg[:MAX_LEN - 20] + "\n… (الباقي في التطبيق)"
+
+
+G6_REASONS = {"stop": "قفل تحت الوقف", "time": "خلص 250 يوم", "exit_signal": "قفل تحت متوسط 100"}
+
+
+def _g6_lines(g: dict | None, cash_rate) -> list[str]:
+    """Second paper portfolio (G6, fills at the close)."""
+    if not g:
+        return []
+    e = html.escape
+    pp, sm, today, o = g["paper"], g["paper"]["summary"], g["today"], g["orders"]
+    lines = ["", "━━━━━━━━━━", "<b>محفظة G6 الورقية</b> (التنفيذ على الإقفال)"]
+    if today["notes"] == ["paper portfolio started"]:
+        lines.append("🚀 بدأت النهارده بـ 100,000 ج. أول شراء بكرة قرب الإقفال لو فيه إشارات.")
+    lines.append(f"القيمة: {_n(pp['equity'], 0)} ج ({_pct(sm['return_pct'])} من {pp['start_date']})"
+                 + (f" | EGX30: {_pct(sm['egx30_return_pct'])}" if sm.get("egx30_return_pct") is not None else ""))
+    for t in today["sold"]:
+        lines.append(f"• اتباع {e(t['symbol'])}: {_pct(t['ret_pct'])} ({G6_REASONS.get(t['reason'], t['reason'])})")
+    if today["bought"]:
+        lines.append("• اتشرى على الإقفال: " + "، ".join(map(e, today["bought"])))
+    for x in today["skipped"]:
+        lines.append(f"• اتساب {e(x['symbol'])}: {e(x['why'])}")
+    lines.append("<b>أوامر بكرة قرب الإقفال</b> (آخر نص ساعة)")
+    if not o["sell"] and not o["buy"]:
+        lines.append("مفيش.")
+    for x in o["sell"]:
+        lines.append(f"🔴 بيع {e(x['symbol'])} ({G6_REASONS.get(x['reason'], x['reason'])})")
+    for b in o["buy"]:
+        tag = " (احتياطي)" if b["backup"] else ""
+        lines.append(f"🟢 شراء {e(b['symbol'])}{tag}: متشتريش فوق {_n(b['max_entry'], 3)}، الوقف حوالي {_n(b['est_stop'], 3)}")
+    for ps in pp["positions"]:
+        lines.append(f"• {e(ps['symbol'])}: دخول {_n(ps['entry'], 3)} | آخر {_n(ps['last_close'], 3)} | "
+                     f"{_pct(ps['unrealized_pct'])} | وقف {_n(ps['stop'], 3)} | يوم {ps['days_held']}")
+    return lines
 
 
 def send(text: str, token: str | None = None, chat_id: str | None = None) -> bool:

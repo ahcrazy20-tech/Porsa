@@ -118,6 +118,13 @@ function viewToday() {
       <p>ده الطبيعي في أغلب الأيام: الاستراتيجية بتدّي حوالي <span class="num">${perYear}</span> إشارة في السنة كلها.
       الفلوس الفاضية تفضل في صندوق نقدي (عائد حوالي <span class="num">${fmt(d.cash_rate_pct, 1)}%</span> في السنة).</p></div>`;
   }
+  const g6 = d.g6;
+  if (g6 && ((g6.orders?.buy || []).length || (g6.orders?.sell || []).length)) {
+    html += `<div class="card"><h3>محفظة G6: أوامر بكرة قرب الإقفال</h3>
+      ${(g6.orders.sell || []).map((o) => `<div>🔴 بيع <span class="ltr">${esc(o.symbol)}</span> <span class="muted small">(${esc(reasonAr(o.reason))})</span></div>`).join("")}
+      ${(g6.orders.buy || []).map((o) => `<div>🟢 ${o.backup ? "احتياطي" : "شراء"} <span class="ltr">${esc(o.symbol)}</span> لحد ${price(o.max_entry)}، وقف حوالي ${price(o.est_stop)}</div>`).join("")}
+      <div class="btns"><button class="btn ghost" data-tab="paper" data-paper="G6">محفظة G6</button></div></div>`;
+  }
   for (const s of sigs) {
     const riskPct = ((s.close - s.est_stop) / s.close) * 100;
     html += `<div class="card">
@@ -397,20 +404,31 @@ function viewMine() {
 }
 
 // ---------- tab: paper portfolio ----------
+function paperSwitch() {
+  const g = state.data?.g6;
+  const cur = state.paperId || "F5";
+  const a = state.data?.paper, b = g?.paper;
+  const r = (pp) => pp ? (pp.summary?.return_pct ?? (pp.equity / pp.start_equity - 1) * 100) : null;
+  return `<div class="seg"><button class="${cur === "F5" ? "on" : ""}" data-paper="F5">F5 ${a ? `<span class="num">${fmt(r(a), 1)}%</span>` : ""}</button>
+    <button class="${cur === "G6" ? "on" : ""}" data-paper="G6">G6 ${b ? `<span class="num">${fmt(r(b), 1)}%</span>` : "(لسه)"}</button></div>`;
+}
+
 function viewPaper() {
-  const pp = state.data?.paper;
-  if (!pp) return `<div class="card">المحفظة الورقية هتظهر بعد أول تشغيل يومي.</div>`;
+  const isG6 = (state.paperId || "F5") === "G6";
+  const g = state.data?.g6;
+  const pp = isG6 ? g?.paper : state.data?.paper;
+  if (!pp) return `${paperSwitch()}<div class="card">${isG6 ? "محفظة G6 هتبدأ مع أول تشغيل يومي بعد التحديث." : "المحفظة الورقية هتظهر بعد أول تشغيل يومي."}</div>`;
   const sm = pp.summary || {};
   const ret = sm.return_pct ?? ((pp.equity / pp.start_equity - 1) * 100);
-  let html = `<h2>المحفظة الورقية (البرنامج بيتداول على الورق)</h2>
+  let html = `${paperSwitch()}<h2>${isG6 ? "محفظة G6 الورقية (التنفيذ على الإقفال)" : "محفظة F5 الورقية (البرنامج بيتداول على الورق)"}</h2>
   <div class="tiles">
     <div class="tile"><div class="v">${money(pp.equity)}</div><div class="l">القيمة دلوقتي (بدأت ${money(pp.start_equity)} في <span class="num">${esc(pp.start_date)}</span>)</div></div>
     <div class="tile"><div class="v">${pct(ret)}</div><div class="l">العائد${sm.egx30_return_pct != null ? ` (EGX30: ${pct(sm.egx30_return_pct)})` : ""}</div></div>
   </div>`;
   if ((pp.equity_curve || []).length > 1) html += `<div class="card">${chart(pp.equity_curve)}</div>`;
-  const orders = state.data?.orders;
+  const orders = isG6 ? g?.orders : state.data?.orders;
   if (orders && ((orders.buy || []).length || (orders.sell || []).length)) {
-    html += `<h2>أوامر بكرة على الفتح</h2><div class="card">
+    html += `<h2>${isG6 ? "أوامر بكرة قرب الإقفال (آخر نص ساعة)" : "أوامر بكرة على الفتح"}</h2><div class="card">
       ${(orders.sell || []).map((o) => `<div>بيع <span class="ltr">${esc(o.symbol)}</span> <span class="muted small">(${esc(reasonAr(o.reason))})</span></div>`).join("")}
       ${(orders.buy || []).map((o) => `<div>${o.backup ? "احتياطي" : "شراء"} <span class="ltr">${esc(o.symbol)}</span> لحد ${price(o.max_entry)}</div>`).join("")}
     </div>`;
@@ -427,7 +445,9 @@ function viewPaper() {
       ${pp.closed.slice().reverse().map((c) => `<tr><td class="ltr">${esc(c.symbol)}</td><td class="num">${esc(c.exit_date)}</td><td>${esc(reasonAr(c.reason))}</td><td class="num">${pct(c.ret_pct)}</td></tr>`).join("")}
       </tbody></table></div>`;
   }
-  html += `<div class="card note small">المحفظة الورقية بتنفّذ كل إشارة بالقواعد بالظبط وبمصاريف ثاندر. بعد 3–6 شهور نقارن بيها هل الاستراتيجية شغالة على بيانات جديدة قبل ما تحط فلوس كبيرة.</div>`;
+  html += isG6
+    ? `<div class="card note small"><b>G6:</b> ${esc(g.how || "")}<br>بتشتري وتبيع على <b>إقفال</b> اليوم اللي بعد الإشارة: يعني في الحقيقة تحط الأمر في آخر نص ساعة من الجلسة. الوقف بيتشيك على الإقفال بس (مش أي نزول خلال اليوم). بدأت بـ 100 ألف جنبًا إلى جنب مع F5 عشان نقارن الاتنين على بيانات جديدة.</div>`
+    : `<div class="card note small">المحفظة الورقية بتنفّذ كل إشارة بالقواعد بالظبط وبمصاريف ثاندر. بعد 3–6 شهور نقارن بيها هل الاستراتيجية شغالة على بيانات جديدة قبل ما تحط فلوس كبيرة.</div>`;
   return html;
 }
 
@@ -984,7 +1004,7 @@ function viewMore() {
   return `<h2>المزيد</h2><div class="list">
     ${item("compare", "⚖️", "مقارنة الاستراتيجيات", "5 استراتيجيات جنب بعض بأرقام واقعية")}
     ${item("sim", "🧮", "المحاكي", "لو حطيت فلوس في إشارات النهارده")}
-    ${item("paper", "📝", "المحفظة الورقية", "البرنامج بيتداول على الورق من 10 ديسمبر")}
+    ${item("paper", "📝", "المحافظ الورقية", "F5 من 10 ديسمبر و G6 من 11 ديسمبر، جنب بعض")}
     ${item("settings", "⚙️", "الإعدادات والتحديث", "مفتاح الـ AI، وتحديث التطبيق من جوه")}
     ${item("help", "❓", "إزاي أستخدمه", "خطوات ثاندر وتثبيت التطبيق")}
   </div>
@@ -1070,10 +1090,11 @@ function go(tab) {
 document.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
-  if (t.dataset.tab) return go(t.dataset.tab);
+  if (t.dataset.tab) { if (t.dataset.paper) state.paperId = t.dataset.paper; return go(t.dataset.tab); }
   if (t.id === "refresh") { state.index = null; state.docs = {}; state.patTried = false; state.indexErr = state.goldErr = false; return init(); }
   if (t.dataset.open) return openStock(t.dataset.open);
   if (t.dataset.back) { state.sym = null; return go("stock"); }
+  if (t.dataset.paper) { state.paperId = t.dataset.paper; return render(); }
   if (t.dataset.range) { state.range = +t.dataset.range; return render(); }
   if (t.dataset.candles) { state.candles = t.dataset.candles === "1"; return render(); }
   if (t.dataset.gview) { state.goldView = t.dataset.gview; return render(); }

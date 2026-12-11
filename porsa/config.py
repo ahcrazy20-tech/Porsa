@@ -161,6 +161,9 @@ CASH_SPREAD = 3.0      # percentage points below the CBE rate (fund fees, tax, d
 # `daily` run with PAPER_START_EQUITY; delete the file to start over.
 PAPER_STATE = Path(os.environ.get("PORSA_PAPER", DATA_DIR / "paper" / "portfolio.json"))
 PAPER_START_EQUITY = 100_000.0
+# Second paper portfolio (G6, honest next-close fills), started 2026-12-11 at
+# AHMED's request so F5 and G6 run side by side. Same rules for deleting.
+PAPER_STATE_G6 = Path(os.environ.get("PORSA_PAPER_G6", DATA_DIR / "paper" / "portfolio_g6.json"))
 # JSON read by the phone dashboard (served from the repo, see PROJECT_STATUS.md).
 LATEST_JSON = Path(os.environ.get("PORSA_LATEST_JSON", ROOT_DIR / "docs" / "data" / "latest.json"))
 # Files for the app's "any stock" and gold pages (pushed to the app-data branch).

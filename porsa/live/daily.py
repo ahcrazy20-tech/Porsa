@@ -78,34 +78,8 @@ def _r(x, nd=4):
     return None if v is None else round(v, nd)
 
 
-def build_output(p, sig, state, events, notes, egx30, names, stats) -> dict:
-    d = p.dates[-1]
-    rules = FINAL_RULES
-    # --- today's signals (= tomorrow's buy list of the paper portfolio)
-    free = paper.free_slots_tomorrow(state, rules)
-    held = {x["symbol"] for x in state["positions"]}
-    signals, buys = [], []
-    ret120 = (p.close_ff.iloc[-1] / p.close_ff.iloc[-121] - 1) if len(p.dates) > 120 else None
-    k = 0
-    for c in state["pending_buys"] if state["last_date"] == str(d.date()) else []:
-        s = c["symbol"]
-        row = {"symbol": s, "name": names.get(s), "signal_date": c["signal_date"],
-               "close": _r(c["close"]), "atr": _r(c["atr"]),
-               "max_entry": _r(c["close"] * (1 + rules.max_gap)),
-               "est_stop": _r(c["close"] - rules.stop_atr * c["atr"]),
-               "est_stop_pct": _r(-rules.stop_atr * c["atr"] / c["close"] * 100, 2),
-               "ret120_pct": _r(ret120[s] * 100, 2) if ret120 is not None else None,
-               "value_med_egp": _r(c["value_med"], 0), "slippage_pct": _r(c["slip"] * 100, 2),
-               "rank": c["rank"], "already_held": s in held}
-        signals.append(row)
-        if s not in held:
-            k += 1
-            buys.append({"symbol": s, "rank": c["rank"], "max_entry": row["max_entry"],
-                         "est_stop": row["est_stop"], "backup": k > free})
-    sells = [{"symbol": x["symbol"], "reason": x["exit_pending"]}
-             for x in state["positions"] if x.get("exit_pending")]
-
-    # --- paper portfolio
+def paper_block(state: dict, egx30, names: dict) -> dict:
+    """The 'paper' part of latest.json for one paper portfolio."""
     positions = []
     for ps in state["positions"]:
         paid = ps["alloc"] + ps["buy_cost"]
@@ -141,6 +115,39 @@ def build_output(p, sig, state, events, notes, egx30, names, stats) -> dict:
         "realized_pnl": _r(ctr["pnl"].sum(), 2) if len(ctr) else 0.0,
         "days": len(state["equity_curve"]) - 1,
     }
+    return {"start_date": state["start_date"], "start_equity": state["start_equity"],
+            "equity": _r(state["equity"], 2), "cash": _r(state["cash"], 2),
+            "summary": summary, "positions": positions, "closed": closed, "equity_curve": curve}
+
+
+def build_output(p, sig, state, events, notes, egx30, names, stats) -> dict:
+    d = p.dates[-1]
+    rules = FINAL_RULES
+    # --- today's signals (= tomorrow's buy list of the paper portfolio)
+    free = paper.free_slots_tomorrow(state, rules)
+    held = {x["symbol"] for x in state["positions"]}
+    signals, buys = [], []
+    ret120 = (p.close_ff.iloc[-1] / p.close_ff.iloc[-121] - 1) if len(p.dates) > 120 else None
+    k = 0
+    for c in state["pending_buys"] if state["last_date"] == str(d.date()) else []:
+        s = c["symbol"]
+        row = {"symbol": s, "name": names.get(s), "signal_date": c["signal_date"],
+               "close": _r(c["close"]), "atr": _r(c["atr"]),
+               "max_entry": _r(c["close"] * (1 + rules.max_gap)),
+               "est_stop": _r(c["close"] - rules.stop_atr * c["atr"]),
+               "est_stop_pct": _r(-rules.stop_atr * c["atr"] / c["close"] * 100, 2),
+               "ret120_pct": _r(ret120[s] * 100, 2) if ret120 is not None else None,
+               "value_med_egp": _r(c["value_med"], 0), "slippage_pct": _r(c["slip"] * 100, 2),
+               "rank": c["rank"], "already_held": s in held}
+        signals.append(row)
+        if s not in held:
+            k += 1
+            buys.append({"symbol": s, "rank": c["rank"], "max_entry": row["max_entry"],
+                         "est_stop": row["est_stop"], "backup": k > free})
+    sells = [{"symbol": x["symbol"], "reason": x["exit_pending"]}
+             for x in state["positions"] if x.get("exit_pending")]
+
+    paper_out = paper_block(state, egx30, names)
 
     # --- recent closes for the app (trailing stops of the user's own positions)
     last = p.liq_rank.iloc[-1]
@@ -180,9 +187,65 @@ def build_output(p, sig, state, events, notes, egx30, names, stats) -> dict:
                   "skipped": [x for e in events if e["date"] == str(d.date()) for x in e["skipped"]],
                   "days_played": [e["date"] for e in events], "notes": notes},
         "quotes": quotes,
-        "paper": {"start_date": state["start_date"], "start_equity": state["start_equity"],
-                  "equity": _r(state["equity"], 2), "cash": _r(state["cash"], 2),
-                  "summary": summary, "positions": positions, "closed": closed, "equity_curve": curve},
+        "paper": paper_out,
+    }
+
+
+# ---------- second paper portfolio: G6 (honest next-close fills) ----------
+
+def g6_setup() -> tuple[dict, engine.Rules]:
+    from ..research import compare
+    s = compare.BY_ID["G6"]
+    return s, compare.rules_for(s)
+
+
+def run_g6(p: panel.Panel, egx30, names: dict, start_equity: float | None = None) -> dict:
+    """Play the G6 paper portfolio forward and return its block for latest.json.
+    Orders are for the NEXT day's close: buy in the last part of the session if
+    the price is at most 5% above the signal close; sell positions marked for
+    exit (close below the stop, close below SMA100, or 250 days)."""
+    from ..research import compare
+    s, rules = g6_setup()
+    sig = compare.signals(p, s)
+    st = paper.load_state(config.PAPER_STATE_G6)
+    if st is None:
+        st = paper.new_state(p.dates[-1], start_equity or config.PAPER_START_EQUITY, "G6_mmf_close")
+        st["pending_buys"] = paper.candidates(p, sig, len(p.dates) - 1)
+        events, notes = [], ["paper portfolio started"]
+    else:
+        events, notes = paper.advance(st, p, sig, rules)
+    paper.save_state(st, config.PAPER_STATE_G6)
+    d = str(p.dates[-1].date())
+    free = paper.free_slots_tomorrow(st, rules)
+    held = {x["symbol"] for x in st["positions"]}
+    buys, k = [], 0
+    for c in st["pending_buys"] if st["last_date"] == d else []:
+        if c["symbol"] in held:
+            continue
+        k += 1
+        buys.append({"symbol": c["symbol"], "name": names.get(c["symbol"]), "rank": c["rank"],
+                     "close": _r(c["close"]), "max_entry": _r(c["close"] * (1 + rules.max_gap)),
+                     "est_stop": _r(c["close"] - rules.stop_atr * c["atr"]), "backup": k > free})
+    sells = [{"symbol": x["symbol"], "reason": x["exit_pending"]} for x in st["positions"] if x.get("exit_pending")]
+    stats, stats_err = None, None
+    try:
+        r = compare.evaluate(p, s, egx30)
+        stats = {k2: (_r(v, 2) if isinstance(v, (float, np.floating)) else v) for k2, v in r.items()
+                 if not k2.startswith("_") and k2 != "yearly"}
+    except Exception as e:   # noqa: BLE001  stats are nice to have, never fatal
+        stats_err = str(e)
+    return {
+        "id": "G6_mmf_close", "name": s["name_ar"], "how": s["how_ar"], "fill": "close",
+        "rules": {"breakout_days": s["params"]["n"], "stop_atr": rules.stop_atr, "exit_sma": s["params"]["exit_ma"],
+                  "max_hold_days": rules.max_hold, "slots": rules.slots, "max_gap_pct": rules.max_gap * 100},
+        "stats": stats, "stats_error": stats_err,
+        "orders": {"buy": buys, "sell": sells, "free_slots": free},
+        "today": {"bought": [b["symbol"] for e in events if e["date"] == d for b in e["bought"]],
+                  "sold": [{"symbol": t["symbol"], "reason": t["reason"], "ret_pct": _r(t["ret_pct"], 2)}
+                           for e in events if e["date"] == d for t in e["sold"]],
+                  "skipped": [x for e in events if e["date"] == d for x in e["skipped"]],
+                  "days_played": [e["date"] for e in events], "notes": notes},
+        "paper": paper_block(st, egx30, names),
     }
 
 
@@ -201,6 +264,11 @@ def run(conn, start_equity: float | None = None) -> dict:
     paper.save_state(state, config.PAPER_STATE)
     stats = compute_stats(p, sig, egx30)
     out = build_output(p, sig, state, events, notes, egx30, names, stats)
+    try:
+        out["g6"] = run_g6(p, egx30, names, start_equity)
+    except Exception as e:   # noqa: BLE001  the F5 report must still go out
+        out["g6"] = None
+        out["today"]["notes"].append(f"G6 paper portfolio failed: {e}")
     config.LATEST_JSON.parent.mkdir(parents=True, exist_ok=True)
     config.LATEST_JSON.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False, indent=1) + "\n",
                                   encoding="utf-8")

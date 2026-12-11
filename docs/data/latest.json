@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "generated_at": "2026-12-10T15:48:55+00:00",
+ "generated_at": "2026-12-11T14:49:58+00:00",
  "data_date": "2026-12-10",
  "strategy": {
   "id": "F5_mmf",
@@ -16,15 +16,15 @@
   },
   "stats": {
    "period": "2016-01-04 -> 2026-12-10",
-   "trades": 857,
+   "trades": 769,
    "win_rate_pct": 36.41,
-   "avg_ret_pct": 5.55,
-   "median_ret_pct": -5.44,
-   "avg_win_pct": 28.63,
-   "avg_loss_pct": -7.66,
-   "avg_days": 30.47,
-   "cagr_pct": 42.26,
-   "max_dd_pct": -33.95,
+   "avg_ret_pct": 5.87,
+   "median_ret_pct": -5.87,
+   "avg_win_pct": 32.43,
+   "avg_loss_pct": -9.34,
+   "avg_days": 41.08,
+   "cagr_pct": 26.64,
+   "max_dd_pct": -35.49,
    "egx30_cagr_pct": 19.89
   }
  },
@@ -48,9 +48,7 @@
   "sold": [],
   "skipped": [],
   "days_played": [],
-  "notes": [
-   "paper portfolio started"
-  ]
+  "notes": []
  },
  "quotes": {
   "ABUK": {
@@ -13577,5 +13575,82 @@
     "egx30": 100000.0
    }
   ]
+ },
+ "g6": {
+  "id": "G6_mmf_close",
+  "name": "G6 - كسر قمة + خروج تحت متوسط 100",
+  "how": "نفس دخول F5، بس الخروج لما السهم يقفل تحت متوسط 100 يوم (أو الوقف الأول 2 ATR). بيمسك لحد سنة.",
+  "fill": "close",
+  "rules": {
+   "breakout_days": 55,
+   "stop_atr": 2.0,
+   "exit_sma": 100,
+   "max_hold_days": 250,
+   "slots": 5,
+   "max_gap_pct": 5.0
+  },
+  "stats": {
+   "id": "G6",
+   "fill": "close",
+   "period": "2016-01-04 -> 2026-12-10",
+   "trades": 675,
+   "win_rate_pct": 31.7,
+   "avg_ret_pct": 10.18,
+   "median_ret_pct": -6.73,
+   "avg_days": 59.13,
+   "cagr_pct": 43.6,
+   "max_dd_pct": -45.63,
+   "exposure_pct": 84.67,
+   "cagr_dev_pct": 42.74,
+   "dd_dev_pct": -41.14,
+   "egx30_cagr_dev_pct": 9.39,
+   "cagr_recent_pct": 45.01,
+   "dd_recent_pct": -28.6,
+   "egx30_cagr_recent_pct": 34.12,
+   "egx30_cagr_pct": 19.89,
+   "egx30_dd_pct": -52.85,
+   "years_beat_egx30": "7/11",
+   "ew50_cagr_pct": 19.07,
+   "mmf_cagr_pct": 13.94
+  },
+  "stats_error": null,
+  "orders": {
+   "buy": [],
+   "sell": [],
+   "free_slots": 5
+  },
+  "today": {
+   "bought": [],
+   "sold": [],
+   "skipped": [],
+   "days_played": [],
+   "notes": [
+    "paper portfolio started"
+   ]
+  },
+  "paper": {
+   "start_date": "2026-12-10",
+   "start_equity": 100000.0,
+   "equity": 100000.0,
+   "cash": 100000.0,
+   "summary": {
+    "return_pct": 0.0,
+    "egx30_return_pct": 0.0,
+    "trades": 0,
+    "win_rate_pct": null,
+    "realized_pnl": 0.0,
+    "days": 0
+   },
+   "positions": [],
+   "closed": [],
+   "equity_curve": [
+    {
+     "date": "2026-12-10",
+     "equity": 100000.0,
+     "cash": 100000.0,
+     "egx30": 100000.0
+    }
+   ]
+  }
  }
 }

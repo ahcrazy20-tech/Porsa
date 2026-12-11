@@ -14,6 +14,11 @@ Day d, in this order (same as the engine):
   4. stops during the day (a gap below the stop fills at the open)
   5. at the close: update highest close and trailing stop, time exit,
      value the account, and list today's signals as tomorrow's buy orders
+
+rules.fill == "close" (honest mode, used by the G6 portfolio): steps 2 and 3
+fill at today's CLOSE instead of the open, and step 4 only marks a position
+whose close is at/below its stop, to be sold at the next close. Exit signals
+(sig.exit, e.g. G6's close below SMA100) are marked at the close in step 5.
 """
 from __future__ import annotations
 
@@ -127,8 +132,12 @@ def step(state: dict, p: Panel, i: int, sig: Signals, rules: Rules) -> dict:
             return np.nan, np.nan, np.nan, np.nan, 0.0
         return (p.open.at[d, s], p.high.at[d, s], p.low.at[d, s], p.close.at[d, s], p.volume.at[d, s])
 
+    at_close = rules.fill in ("close", "typical")
+
     def status(s):
         o, h, l, c, v = bar(s)
+        if at_close:        # execution price = close (or typical price)
+            o = c if rules.fill == "close" else (h + l + c) / 3
         tradable = v > 0 and not np.isnan(o)
         pc = p.close_ff.iat[i - 1, cols.get_loc(s)] if s in cols and i > 0 else np.nan
         lock_dn = tradable and h == l and c < pc
@@ -205,6 +214,10 @@ def step(state: dict, p: Panel, i: int, sig: Signals, rules: Rules) -> dict:
         o, h, l, c, tradable, lock_dn, _ = status(ps["symbol"])
         if not tradable or lock_dn:
             continue
+        if at_close:          # stop checked on the close, sold at the next close
+            if ps["entry_date"] != ds and not ps.get("exit_pending") and c <= ps["stop"]:
+                ps["exit_pending"] = "stop"
+            continue
         gap_ok = ps["entry_date"] != ds
         if gap_ok and o <= ps["stop"]:
             close_pos(ps, o, "stop")
@@ -224,6 +237,8 @@ def step(state: dict, p: Panel, i: int, sig: Signals, rules: Rules) -> dict:
         ps["days_held"] += 1
         if rules.max_hold and ps["days_held"] >= rules.max_hold:
             ps["exit_pending"] = ps["exit_pending"] or "time"
+        if sig.exit is not None and s in sig.exit.columns and bool(sig.exit.at[d, s]):
+            ps["exit_pending"] = ps["exit_pending"] or "exit_signal"
         cf = p.close_ff.at[d, s]
         if not np.isnan(cf):
             ps["last_close"] = float(cf)
