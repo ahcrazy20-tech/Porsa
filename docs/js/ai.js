@@ -167,36 +167,59 @@ export async function askAi(system, messages, cfg = loadAi()) {
 // Gemini: Google Search grounding. Claude: the web_search server tool. OpenAI: not supported here.
 export const canSearch = (cfg = loadAi()) => aiReady(cfg) && cfg.provider !== "openai";
 
-export async function askAiWithSearch(system, question, cfg = loadAi()) {
+// Remember for today that this Gemini key can't use free Google Search, so we don't waste quota retrying.
+const NOGRND = "porsa.ai.nogrnd";
+const today = () => new Date().toISOString().slice(0, 10);
+function groundingBlocked(key) {
+  try { const v = JSON.parse(localStorage.getItem(NOGRND)); return v?.day === today() && v?.k === key.slice(-6) ? v : null; }
+  catch { return null; }
+}
+function markGroundingBlocked(key, err) {
+  try { localStorage.setItem(NOGRND, JSON.stringify({ day: today(), k: key.slice(-6), err })); } catch { /* ignore */ }
+}
+
+// getNews: optional async () => [{title, url, source, date}] used when the provider can't search itself.
+export async function askAiWithSearch(system, question, cfg = loadAi(), getNews = null) {
   const p = cfg.provider, key = cfg.keys?.[p];
   if (!key) throw new Error("حط مفتاح الـ AI في الإعدادات الأول.");
   const model = modelOf(cfg);
   if (p === "gemini") {
     const base = { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: question }] }] };
-    let firstErr;
-    try {
-      const r = await tryModels([model, ...GEMINI_SEARCH_FALLBACKS],
-        (m) => geminiGenerate(key, m, { ...base, tools: [{ google_search: {} }] }));
-      const gm = r.c.groundingMetadata || {};
-      const sources = (gm.groundingChunks || []).map((g) => g.web).filter(Boolean)
-        .map((w) => ({ title: w.title || w.uri, url: w.uri }));
-      return { text: r.text, sources: dedupe(sources), searchHtml: gm.searchEntryPoint?.renderedContent || "", model: r.model };
-    } catch (e) {
-      if (!retryable(e)) throw e;
-      firstErr = e;
+    let searchErr = groundingBlocked(key)?.err || "";
+    if (!searchErr) {
+      try {
+        const r = await tryModels([model, "gemini-2.5-flash"],
+          (m) => geminiGenerate(key, m, { ...base, tools: [{ google_search: {} }] }));
+        const gm = r.c.groundingMetadata || {};
+        const sources = (gm.groundingChunks || []).map((g) => g.web).filter(Boolean)
+          .map((w) => ({ title: w.title || w.uri, url: w.uri }));
+        return { text: r.text, sources: dedupe(sources), searchHtml: gm.searchEntryPoint?.renderedContent || "", model: r.model, via: "google" };
+      } catch (e) {
+        if (!retryable(e)) throw e;
+        searchErr = `${e.status || ""} ${(e.raw || e.message || "").slice(0, 160)}`.trim();
+        markGroundingBlocked(key, searchErr);
+      }
     }
-    // No model could search for free: answer from the model's own knowledge, clearly marked.
-    const plain = {
-      systemInstruction: { parts: [{ text: system + "\n\nملاحظة: البحث في النت مش متاح دلوقتي. قول ده في أول سطر، " +
-        "واتكلم من معلوماتك العامة بس، ومتخترعش أخبار أو أرقام أو تواريخ حديثة." }] },
-      contents: base.contents,
+    // Plan B: we fetch the headlines ourselves (Android app) and the model analyzes them.
+    let news = [], newsErr = "";
+    if (getNews) {
+      try { news = await getNews(); } catch (e) { newsErr = e.message || String(e); }
+    }
+    const note = news.length
+      ? "\n\nالبحث جوه الموديل مش متاح، فالتطبيق جاب لك عناوين الأخبار دي من Google News (بالتاريخ والمصدر). " +
+        "حللها بنفسك: أنهي خبر مهم وتأثيره إيه، ومتعتمدش على العنوان لوحده لو مش واضح. استشهد برقم الخبر [1], [2]. " +
+        "ممكن تستخدم معلوماتك العامة عن الشركة والقطاع، بس قول إنها معلومات عامة ممكن تكون قديمة، ومتخترعش أرقام أو أخبار مش في القائمة."
+      : "\n\nملاحظة: البحث في النت مش متاح دلوقتي. قول ده في أول سطر، " +
+        "واتكلم من معلوماتك العامة بس، ومتخترعش أخبار أو أرقام أو تواريخ حديثة.";
+    const q2 = news.length ? `${question}\n\nعناوين الأخبار:\n${news.map((x, i) =>
+      `${i + 1}. [${x.date || "?"}] ${x.title} (${x.source || "?"})`).join("\n")}` : question;
+    const plain = { systemInstruction: { parts: [{ text: system + note }] }, contents: [{ role: "user", parts: [{ text: q2 }] }] };
+    const r = await tryModels([model, ...GEMINI_PLAIN_FALLBACKS], (m) => geminiGenerate(key, m, plain));
+    return {
+      text: r.text, searchHtml: "", model: r.model, searchErr, newsErr,
+      sources: news.map((x) => ({ title: `${x.date ? x.date + " · " : ""}${x.title}${x.source ? " (" + x.source + ")" : ""}`, url: x.url })),
+      via: news.length ? "news" : "none", noSearch: !news.length,
     };
-    try {
-      const r = await tryModels([model, ...GEMINI_PLAIN_FALLBACKS], (m) => geminiGenerate(key, m, plain));
-      return { text: r.text, sources: [], searchHtml: "", model: r.model, noSearch: true };
-    } catch {
-      throw firstErr;
-    }
   }
   if (p === "claude") {
     const fb = /^claude-(fable-5-[12]|opus-5|sonnet-5-5)/.test(model);
