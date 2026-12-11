@@ -107,7 +107,8 @@ function viewToday() {
   const r = rules();
   const sigs = signals();
   const backupSet = new Set((d.orders?.buy || []).filter((o) => o.backup).map((o) => o.symbol));
-  let html = `<h2>ترشيحات بعد إقفال <span class="num">${esc(d.data_date)}</span></h2>`;
+  let html = `<h2>ترشيحات بعد إقفال <span class="num">${esc(d.data_date)}</span></h2>
+    <button class="lrow big" data-tab="compare" style="margin-bottom:10px"><span class="ti">⚖️</span><span><b>قارن 5 استراتيجيات</b><br><span class="small muted">F5 و G6 و C3 ومومنتم وبولينجر: الأرقام الحقيقية وترشيحات كل واحدة</span></span></button>`;
   if (!sigs.length) {
     const yrs = (String(stats()?.period || "").match(/\d{4}/g) || []).map(Number);
     const span = yrs.length >= 2 ? Math.max(yrs[yrs.length - 1] - yrs[0] + 1, 1) : 11;
@@ -156,10 +157,76 @@ function statsCard() {
   <div class="card note small" style="margin-top:10px">
     <b>بصراحة:</b> حوالي <span class="num">${fmt(100 - st.win_rate_pct, 0)}%</span> من الصفقات بتخسر (غالبًا حوالي ${pct(st.avg_loss_pct, 0)}).
     المكسب كله جاي من صفقات قليلة بتطلع كتير، فلازم تاخد <b>كل</b> الإشارات وتسيب الكسبانة تجري. لو اخترت على مزاجك هتبوّظ الإحصائيات.
-    <b>تحذير مهم:</b> اكتشفنا إن سعر الفتح في بيانات TradingView للبورصة المصرية مش حقيقي (غالبًا = إقفال امبارح)، فالأرقام دي <b>متفائلة</b>. لما اتحسبت بسعر واقعي، ميزة الاستراتيجية قدام EGX30 قلّت جامد. المحفظة الورقية هي الحكم.
+    <b>مهم:</b> سعر الفتح في بيانات TradingView للبورصة المصرية مش حقيقي (غالبًا = إقفال امبارح)، فالأرقام دي محسوبة على <b>إقفال اليوم اللي بعد الإشارة</b> (سعر ممكن فعلًا)، والوقف بيتشيك على الإقفال. آخر 5 سنين F5 كانت <b>أضعف من EGX30</b>. شوف "قارن 5 استراتيجيات" فوق. المحفظة الورقية هي الحكم.
     الأرقام دي من الماضي ومش وعد. القواعد: شراء لما السهم يقفل فوق أعلى سعر في <span class="num">${r.breakout_days}</span> يوم وهو في اتجاه صاعد،
     وقف أولي = سعر الشراء − <span class="num">${r.stop_atr}</span>×ATR، وقف متحرك = أعلى إقفال − <span class="num">${r.trail_atr}</span>×ATR، وأقصى مدة <span class="num">${r.max_hold_days}</span> يوم تداول، و<span class="num">${r.slots}</span> أسهم بالتساوي.
   </div>`;
+}
+
+// ---------- strategies side by side (app-data/strategies.json) ----------
+const VERDICT_TAG = { strong: "go", mixed: "", weak: "stop" };
+async function loadCompare(force = false) {
+  if (force) delete state.docs["strategies.json"];
+  await loadIndex();
+  const d = await loadDoc("strategies.json");
+  state.cmpErr = !d;
+  if (state.tab === "compare") render();
+}
+
+function viewCompare() {
+  const d = state.docs["strategies.json"];
+  if (!d) return state.cmpErr ? appDataMissing() : `<div class="card">بيحمّل المقارنة…</div>`;
+  const list = d.strategies || [];
+  const st = (s) => s.stats || {};
+  let html = `<h2>مقارنة الاستراتيجيات (إقفال <span class="num">${esc(d.data_date)}</span>)</h2>
+  <div class="card note small"><b>اتحسبت إزاي:</b> كل أمر بيتنفذ على <b>إقفال اليوم اللي بعد الإشارة</b> (مش سعر الفتح، لأنه مزيف في البيانات)،
+    + انزلاق + مصاريف ثاندر كاملة. الوقف بيتشيك على الإقفال ويتباع تاني يوم. الفلوس الفاضية في صندوق نقدي. نفس الأسهم ونفس الفترة للكل.
+    <br><b>بصراحة:</b> جربنا حوالي <span class="num">${d.tries_total || 135}</span> فكرة على نفس البيانات، فالأحسن فيهم جزء من تفوقه ممكن يكون حظ. الماضي مش وعد.</div>
+  <div class="card"><table><thead><tr><th>الاستراتيجية</th><th>في السنة</th><th>آخر 5 سنين</th><th>أسوأ نزول</th><th>النهارده</th></tr></thead><tbody>
+    ${list.map((s) => `<tr><td><a href="#cmp-${esc(s.id)}">${esc(s.id)}</a></td><td>${pct(st(s).cagr_pct, 0)}</td>
+      <td>${pct(st(s).cagr_recent_pct, 0)}</td><td>${pct(st(s).max_dd_pct, 0)}</td>
+      <td class="num">${s.rotation ? "يمسك " + s.picks.length : s.picks.length}</td></tr>`).join("")}
+    <tr class="muted"><td>EGX30</td><td>${pct(st(list[0] || {}).egx30_cagr_pct, 0)}</td><td>${pct(st(list[0] || {}).egx30_cagr_recent_pct, 0)}</td>
+      <td>${pct(st(list[0] || {}).egx30_dd_pct, 0)}</td><td>—</td></tr>
+    <tr class="muted"><td>صندوق نقدي</td><td>${pct(st(list[0] || {}).mmf_cagr_pct, 0)}</td><td>—</td><td>0%</td><td>—</td></tr>
+  </tbody></table>
+  <p class="small muted">"في السنة" = متوسط نمو الحساب في السنة من ${esc((st(list[0] || {}).period || "").slice(0, 4))}. "آخر 5 سنين" = من 2022.</p></div>`;
+  for (const s of list) {
+    const x = st(s);
+    const picks = s.picks || [];
+    html += `<div class="card" id="cmp-${esc(s.id)}">
+      <div class="row"><h3 style="margin:0">${esc(s.name)}</h3><span class="tag ${VERDICT_TAG[s.verdict] || ""}">${esc(s.verdict_ar)}</span></div>
+      <p><b>الفكرة:</b> ${esc(s.idea)}</p>
+      <p class="small"><b>القواعد:</b> ${esc(s.how)}</p>
+      <div class="tiles">
+        <div class="tile"><div class="v">${pct(x.cagr_pct, 0)}</div><div class="l">في السنة (EGX30 ${pct(x.egx30_cagr_pct, 0)})</div></div>
+        <div class="tile"><div class="v">${pct(x.cagr_recent_pct, 0)}</div><div class="l">من 2022 (EGX30 ${pct(x.egx30_cagr_recent_pct, 0)})</div></div>
+        <div class="tile"><div class="v">${pct(x.max_dd_pct, 0)}</div><div class="l">أسوأ نزول للحساب</div></div>
+        <div class="tile"><div class="v num">${esc(x.years_beat_egx30 || "—")}</div><div class="l">سنين كسبت فيها EGX30</div></div>
+        <div class="tile"><div class="v num">${fmt(x.win_rate_pct, 0)}%</div><div class="l">صفقات كسبانة (${fmt(x.trades, 0)} صفقة)</div></div>
+        <div class="tile"><div class="v">${pct(x.avg_ret_pct)}</div><div class="l">متوسط الصفقة بعد المصاريف</div></div>
+      </div>
+      <h4>${s.rotation ? "الأسهم اللي ماسكها دلوقتي (أقوى 5)" : "إشارات شراء النهارده"}</h4>
+      ${picks.length ? `<div class="list">${picks.map((p) => `<button class="lrow" data-open="${esc(p.symbol)}"><span class="ltr sym2">${esc(p.symbol)}</span>
+          <span class="nm ltr">${esc(p.name || "")}</span><span>${price(p.close)}</span>
+          <span class="small">${p.est_stop ? "وقف " + price(p.est_stop) : pct(p.ret120_pct, 0)}</span></button>`).join("")}</div>`
+        : `<p class="muted small">مفيش النهارده. ده طبيعي لما السوق مش طالع.</p>`}
+      ${(s.near || []).length ? `<p class="small"><b>قريبين من الإشارة:</b> ${s.near.map((n) => `<button class="btn ghost" style="padding:2px 8px;min-height:0" data-open="${esc(n.symbol)}">${esc(n.symbol)} ${fmt(n.gap_pct, 1)}%</button>`).join(" ")}
+        <br><span class="muted">(النسبة = لازم يطلع قد إيه عشان يكسر القمة)</span></p>` : ""}
+      ${(s.holding || []).length && !s.rotation ? `<p class="small"><b>في الـ backtest ماسكة دلوقتي:</b> ${s.holding.map((h) => `${esc(h.symbol)} ${pct(h.ret_pct, 0)}`).join("، ")}
+        <br><span class="muted">دي صفقات اتفتحت قبل كده. متدخلش فيها متأخر: الإشارة فاتت.</span></p>` : ""}
+      <details><summary>سنة بسنة مقابل EGX30</summary><table><thead><tr><th>السنة</th><th>${esc(s.id)}</th><th>EGX30</th></tr></thead><tbody>
+        ${(s.yearly || []).map((y) => `<tr><td class="num">${y.year}</td><td>${pct(y.strategy, 0)}</td><td>${pct(y.egx30, 0)}</td></tr>`).join("")}
+      </tbody></table></details>
+      ${(s.recent_trades || []).length ? `<details><summary>آخر صفقات في الـ backtest</summary><table><tbody>
+        ${s.recent_trades.slice().reverse().map((t) => `<tr><td class="ltr">${esc(t.symbol)}</td><td class="num small">${esc(t.exit_date)}</td><td>${pct(t.ret_pct, 1)}</td></tr>`).join("")}
+      </tbody></table></details>` : ""}
+    </div>`;
+  }
+  html += `<div class="card note small"><b>إزاي تقرا ده:</b> كل الاستراتيجيات اللي بتشتغل في السوق المصري هنا "اتباع اتجاه": بتدّي إشارات كتير لما السوق طالع وقليلة أو صفر لما هادي أو نازل.
+    الاستراتيجية اللي "بتجيب أسهم كل يوم" (زي المومنتم الشهري) طلعت هي الأضعف. G6 و F5 ليهم نفس إشارة الدخول، الفرق في الخروج.
+    المحفظة الورقية لسه شغالة على F5 بس.</div>`;
+  return html;
 }
 
 // ---------- tab: simulator ----------
@@ -890,6 +957,7 @@ function viewLesson(id) {
 function viewMore() {
   const item = (tab, icon, title, sub) => `<button class="lrow big" data-tab="${tab}"><span class="ti">${icon}</span><span><b>${title}</b><br><span class="small muted">${sub}</span></span></button>`;
   return `<h2>المزيد</h2><div class="list">
+    ${item("compare", "⚖️", "مقارنة الاستراتيجيات", "5 استراتيجيات جنب بعض بأرقام واقعية")}
     ${item("sim", "🧮", "المحاكي", "لو حطيت فلوس في إشارات النهارده")}
     ${item("paper", "📝", "المحفظة الورقية", "البرنامج بيتداول على الورق من 10 ديسمبر")}
     ${item("settings", "⚙️", "الإعدادات والتحديث", "مفتاح الـ AI، وتحديث التطبيق من جوه")}
@@ -949,8 +1017,8 @@ function viewHelp() {
 
 // ---------- render + events ----------
 const VIEWS = { today: viewToday, stock: viewStock, gold: viewGold, learn: viewLearn, mine: viewMine, more: viewMore,
-  sim: viewSim, paper: viewPaper, settings: viewSettings, help: viewHelp };
-const NAV_OF = { sim: "more", paper: "more", settings: "more", help: "more" };
+  sim: viewSim, paper: viewPaper, settings: viewSettings, help: viewHelp, compare: viewCompare };
+const NAV_OF = { sim: "more", paper: "more", settings: "more", help: "more", compare: "today" };
 
 function render() {
   const nav = NAV_OF[state.tab] || state.tab;
@@ -967,6 +1035,7 @@ function go(tab) {
   render();
   window.scrollTo(0, 0);
   if (tab === "stock" && !state.index) loadIndex().then(() => state.tab === "stock" && render());
+  if (tab === "compare" && !state.docs["strategies.json"]) loadCompare();
   if ((tab === "stock" || tab === "gold" || tab === "learn") && !state.docs["patterns.json"]) loadPatterns();
   if (tab === "gold" && !state.docs["gold.json"]) {
     loadIndex().then(() => loadDoc("gold.json")).then((g) => { if (!g) state.goldErr = true; if (state.tab === "gold") render(); });
