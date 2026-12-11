@@ -272,6 +272,14 @@ def build(conn, out_dir: Path) -> dict:
     if gold:
         (out_dir / "gold.json").write_text(
             json.dumps(gold, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
+    try:   # several strategies side by side (research/compare.py); never break the other files
+        from ..research import compare
+        egx30 = panel.benchmark_series(conn, "EGX30", p.dates)
+        cmp_doc = compare.app_file(p, egx30, names)
+        (out_dir / "strategies.json").write_text(
+            json.dumps(cmp_doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
+    except Exception as e:   # noqa: BLE001
+        print(f"strategies.json failed: {e}")
     meta = {"schema_version": SCHEMA_VERSION,
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "data_date": str(p.dates[-1].date()), "count": len(index), "gold": bool(gold),

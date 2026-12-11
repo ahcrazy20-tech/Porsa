@@ -40,9 +40,12 @@ def signals_for(p: panel.Panel) -> engine.Signals:
 
 
 def compute_stats(p: panel.Panel, sig: engine.Signals, egx30: pd.Series | None) -> dict:
-    """Backtest of the same rules on the whole history (refreshed every day)."""
-    allsig = engine.simulate(p, sig, engine.Rules(**{**FINAL_RULES.__dict__, "slots": None}))
-    port = engine.simulate(p, sig, FINAL_RULES)
+    """Backtest of the same rules on the whole history (refreshed every day).
+    Honest fills (fill="close"): the data's open is fake on EGX, so orders
+    fill at the next day's close. The paper portfolio itself is unchanged."""
+    honest = {**FINAL_RULES.__dict__, "fill": "close"}
+    allsig = engine.simulate(p, sig, engine.Rules(**{**honest, "slots": None}))
+    port = engine.simulate(p, sig, engine.Rules(**honest))
     tr = allsig.trades
     r = tr["ret_pct"] if not tr.empty else pd.Series(dtype=float)
     eq = port.equity

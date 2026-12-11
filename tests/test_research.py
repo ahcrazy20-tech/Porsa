@@ -117,3 +117,44 @@ def test_idle_cash_earns_only_when_not_invested():
     flat = engine.simulate(p, none, engine.Rules(slots=5, idle="cash")).equity
     mmf = engine.simulate(p, none, engine.Rules(slots=5, idle="mmf")).equity
     assert flat.iloc[-1] == engine.START_EQUITY and mmf.iloc[-1] > engine.START_EQUITY
+
+
+def test_close_fill_buys_at_next_close_not_the_fake_open():
+    # the data's open (9) is not tradable info; close fill buys at the next CLOSE (10.4)
+    p = make_panel(o=[10, 9, 10, 10, 10], h=[10, 10.6, 10.6, 10.6, 10.6], l=[10, 9, 10, 10, 10],
+                   c=[10, 10.4, 10.4, 10.4, 10.4])
+    res = engine.simulate(p, signal_on(p, 0), engine.Rules(slots=None, stop_atr=2, max_hold=2, fill="close"))
+    t = res.trades.iloc[0]
+    assert t["entry_date"] == p.dates[1]
+    assert t["entry"] == pytest.approx(10.4 * (1 + config.SLIPPAGE_LIQUID))
+    assert t["reason"] == "time" and t["exit_date"] == p.dates[3]
+
+
+def test_close_fill_stop_checked_on_close_and_sold_next_close():
+    # entry close 10 (day 1), stop 8. Day 2 low 7.5 but close 9 -> no stop.
+    # Day 3 closes 7.9 -> stop triggered, sold at day 4 close (7).
+    p = make_panel(o=[10] * 6, h=[10, 10, 9.5, 8, 7.5, 7], l=[10, 10, 7.5, 7.8, 6.5, 7],
+                   c=[10, 10, 9, 7.9, 7, 7])
+    res = engine.simulate(p, signal_on(p, 0), engine.Rules(slots=None, stop_atr=2, max_hold=None, fill="close"))
+    t = res.trades.iloc[0]
+    assert t["reason"] == "stop" and t["exit_date"] == p.dates[4]
+    assert t["exit"] == pytest.approx(7 * (1 - config.SLIPPAGE_LIQUID))
+
+
+def test_close_fill_skips_chasing_a_big_up_day():
+    p = make_panel(o=[10] * 4, h=[10, 11, 11, 11], l=[10, 10, 10, 10], c=[10, 10.8, 10.8, 10.8])
+    res = engine.simulate(p, signal_on(p, 0), engine.Rules(slots=None, stop_atr=2, max_hold=2, fill="close"))
+    assert res.trades.empty                     # +8% > max_gap 5%
+
+
+def test_compare_strategies_have_explanations():
+    from porsa.research import compare
+    ids = [s["id"] for s in compare.STRATEGIES]
+    assert len(ids) == len(set(ids)) and "F5" in ids
+    for s in compare.STRATEGIES:
+        assert s["how_ar"] and s["idea_ar"] and s["name_ar"]
+    assert compare.verdict({"cagr_pct": 30, "egx30_cagr_pct": 20, "cagr_recent_pct": 40,
+                            "egx30_cagr_recent_pct": 30})[0] == "strong"
+    assert compare.verdict({"cagr_pct": 30, "egx30_cagr_pct": 20, "cagr_recent_pct": 10,
+                            "egx30_cagr_recent_pct": 30})[0] == "mixed"
+    assert compare.verdict({"cagr_pct": 10, "egx30_cagr_pct": 20})[0] == "weak"
