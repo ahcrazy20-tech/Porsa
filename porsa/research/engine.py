@@ -44,6 +44,10 @@ class Rules:
     max_gap: float = 0.05            # skip the buy if the open is > 5% above the signal close
     slip_mult: float = 1.0           # stress test: multiply slippage
     idle: str = "cash"               # what uninvested money does: cash (0%) | mmf | egx30
+    fill: str = "open"               # open = legacy (data open, which is FAKE on EGX: it equals the
+                                     # previous close on most days) | close = honest: every order fills
+                                     # at the NEXT day's close and stops are checked on the close
+                                     # | typical = like close, but fills at (high+low+close)/3
 
     def label(self) -> str:
         parts = [f"slots={self.slots}", f"stop={self.stop_atr}", f"trail={self.trail_atr}",
@@ -52,6 +56,8 @@ class Rules:
             parts.append(f"risk={self.risk_pct}")
         if self.idle != "cash":
             parts.append(f"idle={self.idle}")
+        if self.fill != "open":
+            parts.append(f"fill={self.fill}")
         return " ".join(parts)
 
 
@@ -102,6 +108,8 @@ def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None 
         index=p.dates, columns=p.close.columns).to_numpy(float)
     dates, syms = p.dates, p.close.columns
     n, m = C.shape
+    at_close = rules.fill in ("close", "typical")
+    X = {"open": O, "close": C, "typical": (H + L + C) / 3}[rules.fill]  # execution price of orders decided yesterday
     unlimited = rules.slots is None
 
     if rules.idle == "mmf":
@@ -141,15 +149,16 @@ def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None 
         if not unlimited and cash > 0:
             cash *= 1 + idle_ret[i]             # idle money earns overnight
         o, h, l, c, v = O[i], H[i], L[i], C[i], V[i]
+        x = X[i]
         pc = CF[i - 1]
-        tradable = (v > 0) & ~np.isnan(o)
+        tradable = (v > 0) & ~np.isnan(x)
         lock_dn = tradable & (h == l) & (c < pc)
         lock_up = tradable & (h == l) & (c > pc)
 
         # 1) exits decided at yesterday's close -> sell at today's open
         for j in [j for j, ps in pos.items() if ps["pending"]]:
             if tradable[j] and not lock_dn[j]:
-                close_pos(j, i, o[j], pos[j]["pending"])
+                close_pos(j, i, x[j], pos[j]["pending"])
 
         # 2) new entries at today's open
         eq_prev = equity[i - 1]
@@ -166,23 +175,23 @@ def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None 
                     a = A[i - 1, j]
                     if np.isnan(a) or a <= 0 or np.isnan(C[i - 1, j]):
                         continue
-                    if o[j] / C[i - 1, j] - 1 > rules.max_gap:
+                    if x[j] / C[i - 1, j] - 1 > rules.max_gap:
                         continue
                     stop = SPX[i - 1, j] if SPX is not None else (
-                        o[j] - rules.stop_atr * a if rules.stop_atr else -np.inf)
+                        x[j] - rules.stop_atr * a if rules.stop_atr else -np.inf)
                     if np.isnan(stop):
                         stop = -np.inf
                     target = TPX[i - 1, j] if TPX is not None else (
-                        o[j] + rules.target_atr * a if rules.target_atr else np.inf)
+                        x[j] + rules.target_atr * a if rules.target_atr else np.inf)
                     if np.isnan(target):
                         target = np.inf
-                    if o[j] <= stop or o[j] >= target:
+                    if x[j] <= stop or x[j] >= target:
                         continue
                     slip = config.SLIPPAGE_LIQUID if (LR[i - 1, j] <= LIQUID_TOP_RANK or
                                                       VM[i - 1, j] >= config.SLIPPAGE_LIQUID_EGP) \
                         else config.SLIPPAGE_THIN
                     slip *= rules.slip_mult
-                    buy_px = o[j] * (1 + slip)
+                    buy_px = x[j] * (1 + slip)
                     if unlimited:
                         alloc = float(config.POSITION_EGP)
                     else:
@@ -199,13 +208,23 @@ def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None 
                     cash -= alloc + buy_cost + switch_cost * alloc
                     pos[j] = {"i": i, "sig_i": i - 1, "shares": alloc / buy_px, "buy_px": buy_px,
                               "alloc": alloc, "buy_cost": buy_cost, "slip": slip, "stop": stop,
-                              "target": target, "hc": o[j], "pending": None}
+                              "target": target, "hc": x[j], "pending": None}
                     free -= 1
 
         # 3) stops and targets during the day
         for j in list(pos):
             ps = pos[j]
             if not tradable[j] or lock_dn[j]:
+                continue
+            if at_close:
+                # honest mode: a close at/below the stop -> sell at the next close
+                # (the daily report runs after the close); a target is a resting limit order
+                if ps["i"] == i or ps["pending"]:
+                    continue
+                if h[j] >= ps["target"]:
+                    close_pos(j, i, ps["target"], "target")
+                elif c[j] <= ps["stop"]:
+                    ps["pending"] = "stop"
                 continue
             gap_ok = i > ps["i"]
             if gap_ok and o[j] <= ps["stop"]:

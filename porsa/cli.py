@@ -250,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="porsa", description="EGX data downloader")
     parser.add_argument("command", choices=["symbols", "backfill", "update", "check", "status", "analyze", "backtest",
-                                            "benchmarks", "research", "daily", "appdata", "telegram-test"])
+                                            "benchmarks", "research", "daily", "appdata", "compare", "telegram-test"])
     parser.add_argument("--stage", choices=["dev", "holdout", "validate"], default="dev",
                         help="research: development period or holdout")
     parser.add_argument("--top", type=int, default=20, help="rows to show in analyze")
@@ -298,6 +298,11 @@ def _main(argv: list[str] | None = None) -> int:
         from .live import appdata
         warnings.filterwarnings("ignore")
         print(appdata.build(conn, args.out or config.APP_DATA_DIR))
+        return 0
+
+    if args.command == "compare":   # several strategies, honest fills (research/compare.py)
+        from .research import compare
+        compare.run(conn)
         return 0
 
     if args.command == "research":

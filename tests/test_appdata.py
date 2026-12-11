@@ -58,6 +58,9 @@ def test_build_writes_valid_files(tmp_path):
     assert s["close"] == round(s["bars"]["c"][-1], 4)
     assert s["score"]["total"] == sum(s["score"][k] for k in s["score"]["max"])
     assert set(s["f5"]) >= {"signal", "breakout", "above_sma200", "prior_high", "to_breakout_pct"}
+    if (out / "strategies.json").exists():     # needs EGX30 history; must be valid JSON when written
+        cmp_doc = json.loads((out / "strategies.json").read_text())
+        assert all({"id", "how", "stats", "picks"} <= set(x) for x in cmp_doc["strategies"])
     assert s["levels"]["stop"] < s["close"]
 
     g = json.loads((out / "gold.json").read_text())
