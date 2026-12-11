@@ -1,0 +1,66 @@
+# Files for the phone app's "analyse any stock" and "gold" pages.
+# Runs by itself after "Daily signals" finishes, or by hand:
+#   Actions tab -> "App data" -> Run workflow.
+# The files go to a branch called `app-data` that holds ONE commit and is
+# overwritten every day, so the repo does not grow. The app reads them from
+# https://raw.githubusercontent.com/<repo>/app-data/...
+name: App data
+
+on:
+  workflow_run:
+    workflows: ["Daily signals"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # push the app-data branch
+
+concurrency:
+  group: porsa-app-data
+  cancel-in-progress: true
+
+jobs:
+  appdata:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Get database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/db.sh get
+
+      - name: Refresh gold and USD/EGP (not saved back to the database)
+        env:
+          TV_USERNAME: ${{ secrets.TV_USERNAME }}
+          TV_PASSWORD: ${{ secrets.TV_PASSWORD }}
+        run: python -m porsa.cli benchmarks || echo "benchmarks failed (not fatal)"
+
+      - name: Build app files
+        run: python -m porsa.cli appdata --out app-data
+
+      - name: Publish to the app-data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd app-data
+          git init -q
+          git checkout -q -b app-data
+          git config user.name "porsa-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "app data $(date -u +%Y-%m-%d)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" app-data
+          echo "Published $(ls stocks | wc -l) stocks, gold: $(test -f gold.json && echo yes || echo no)" >> "$GITHUB_STEP_SUMMARY"

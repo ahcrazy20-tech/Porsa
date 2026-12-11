@@ -1,0 +1,18 @@
+{
+  "name": "بورصة: ترشيحات ومحاكي",
+  "short_name": "بورصة",
+  "description": "ترشيحات أسهم البورصة المصرية اليومية، محاكي، ومتابعة وقف الخسارة",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f3d3e",
+  "theme_color": "#0f3d3e",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

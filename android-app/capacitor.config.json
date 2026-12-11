@@ -1,0 +1,9 @@
+{
+  "appId": "io.github.ahcrazy20tech.porsa",
+  "appName": "بورصة",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0f3d3e"
+  }
+}

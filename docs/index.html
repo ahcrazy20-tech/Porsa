@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>بورصة: تحليل وترشيحات</title>
+  <meta name="description" content="ترشيحات أسهم البورصة المصرية اليومية (استراتيجية الاختراق F5)، محاكي للاستثمار، ومتابعة وقف الخسارة.">
+  <meta name="theme-color" content="#0f3d3e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="icons/icon-192.png" alt="" width="32" height="32">
+      <div>
+        <h1>بورصة</h1>
+        <p id="data-line" class="muted small">بيحمّل البيانات…</p>
+      </div>
+    </div>
+    <button id="refresh" class="icon-btn" aria-label="تحديث البيانات" title="تحديث">⟳</button>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main id="view" tabindex="-1"></main>
+
+  <nav class="tabs" aria-label="الأقسام">
+    <button data-tab="today" class="active"><span class="ti">📈</span>الترشيحات</button>
+    <button data-tab="stock"><span class="ti">🔎</span>حلّل سهم</button>
+    <button data-tab="gold"><span class="ti">🪙</span>الدهب</button>
+    <button data-tab="mine"><span class="ti">💼</span>محفظتي</button>
+    <button data-tab="more"><span class="ti">☰</span>المزيد</button>
+  </nav>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

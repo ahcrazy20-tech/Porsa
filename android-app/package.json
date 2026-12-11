@@ -1,0 +1,10 @@
+{
+  "name": "porsa-android",
+  "private": true,
+  "description": "Wraps the phone app in docs/ into an Android APK with Capacitor. Built only by .github/workflows/apk.yml.",
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/core": "^8.6.3"
+  }
+}

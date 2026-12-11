@@ -1,0 +1,26 @@
+# Checks the phone app's money math (docs/js/calc.js) on every change to it.
+name: App tests
+
+on:
+  pull_request:
+    paths: ["docs/**", "tests/app/**"]
+  push:
+    branches: [main]
+    paths: ["docs/js/**", "tests/app/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run app tests
+        run: node --test tests/app/*.test.mjs
+      - name: Check the sample data file is valid JSON
+        run: node -e "JSON.parse(require('fs').readFileSync('docs/data/sample.json','utf8'))"
