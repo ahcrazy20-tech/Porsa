@@ -58,3 +58,22 @@ negative or tiny average is reported as a trap, not a pass.
 ## Tries counted
 3 signal sets x 4 exits (raw rates) + 2 models x 4 exits x 2 thresholds = 28
 numbers. No further tuning in this round; any new idea is round 6 with its own file.
+
+## Addendum B (2026-12-12, written before any direction result): direction accuracy
+
+AHMED clarified: he wants the per-stock forecast (up or down, and a range) to be
+right about 70% of the time, not a 70% trade win rate. Part 1 above was
+already run (result file round5_results.md); this part is new and fixed now.
+
+- Target: direction of close(t+H) vs close(t), H = 5, 10, 20 trading days. Raw price, no costs.
+- Universe: top 100 by 60-day median value, >= 1M EGP/day, no jump blackout, 2016+.
+- Features: the same list as part 1.
+- Direction model: HistGradientBoostingClassifier (max_depth 3, 200 iter, lr 0.05), one per H.
+- Range model: HistGradientBoostingRegressor(loss="quantile") at q = 0.10, 0.50, 0.90 on the H-day return.
+- Train: half A, 2016-2021. Tests: B 2016-21, B 2022-26, A 2022-26.
+- Confident call: "up" if P(up) >= the 95th (or 90th) percentile on train, "down" if P(up) <= the
+  5th (or 10th) percentile; otherwise "no clear call". So coverage is about 10% (or 20%) of stock-days.
+- Reported: base rate (share of up moves), accuracy of confident calls (up and down separately),
+  coverage, and for the range: share of outcomes inside the 10-90% band (target 80%) and its width.
+- PASS: accuracy >= 70% on confident calls in all three tests, coverage >= 5%, and the
+  accuracy beats "always say up" by >= 10 points. Tries: 3 horizons x 2 thresholds = 6.
