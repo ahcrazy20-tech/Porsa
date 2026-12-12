@@ -10,7 +10,7 @@ import {
   AI_SEARCH_SYSTEM, searchQuestion, marketText, regimeAr, rsText } from "./explain.js";
 import { fetchNews, fetchEvents, canFetchNews } from "./news.js";
 import { testGroq, groqResearch } from "./groq.js";
-import { QUICK_SYSTEM, GROQ_QUICK_SYSTEM, quickQuestion, combine, LEVEL_AR, appVote, quickNumbers, QUICK_H } from "./quick.js";
+import { QUICK_SYSTEM, GROQ_QUICK_SYSTEM, quickQuestion, combine, LEVEL_AR, appVote, quickNumbers, QUICK_H, strategyRows, VERDICT20_AR } from "./quick.js";
 import { parseVerdict, loadTrack, saveTrack, addPrediction, summarize, HORIZONS, NEUTRAL_BAND, confBucket } from "./tracker.js";
 import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, withTimeout, canSearch, mdLite } from "./ai.js";
 import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
@@ -630,7 +630,7 @@ function quickCard(d) {
     html += `<p class="small muted">التطبيق بيحلل الأرقام، وبعدين بيسأل ${who.length ? who.join(" و ") : "الـ AI"}، ويطلعلك نتيجة واحدة.</p>
       <div class="btns"><button class="btn" data-quick="1">حلّل وقولّي النتيجة</button></div>`;
     if (!who.length) html += `<p class="small">مفيش مفاتيح AI: هتاخد رأي التطبيق بس. <button class="linkbtn" data-tab="settings">حط مفتاح</button></p>`;
-    return html + `</div>`;
+    return html + strategiesBlock(d) + `</div>`;
   }
   if (q.busy) {
     return html + `<ul class="checks small">${q.steps.map((x) => `<li class="${x.done ? "ok" : ""}"><span aria-hidden="true">${x.done ? "✓" : "…"}</span> ${esc(x.text)}</li>`).join("")}</ul>
@@ -650,10 +650,28 @@ function quickCard(d) {
     html += `<details class="small"><summary>رأي ${esc(v.who)} بالتفصيل</summary><div class="msg assistant">${mdLite(v.text)}</div>
       ${v.sources?.length ? `<ol class="src">${v.sources.slice(0, 8).map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ol>` : ""}</details>`;
   }
-  html += `<p class="small muted">⚠️ احتمالات مش وعود. الأرقام من التاريخ (نص الحالات بتقع جوه المدى ده، واتأكدنا من ده على 2022–2026)، بس التاريخ لوحده مبيعرفش السهم هيطلع ولا ينزل، فالاتجاه من رأي الـ AI وإشارة F5. قبل المصاريف (حوالي 1% رايح جاي).
+  html += strategiesBlock(d);
+  html += `<p class="small muted">⚠️ احتمالات مش وعود. الأرقام من التاريخ (نص الحالات بتقع جوه المدى ده، واتأكدنا من ده على 2022–2026)، بس التاريخ لوحده مبيعرفش السهم هيطلع ولا ينزل، فالاتجاه من رأي الـ AI وإشارات الاستراتيجيات. قبل المصاريف (حوالي 1% رايح جاي).
     الحكم ده اتسجّل في <button class="linkbtn" data-tab="track">متابعة التوقعات</button> عشان نعرف بعدين كان صح ولا لأ.</p>
     <div class="btns"><button class="btn ghost" data-quick="1">حلّل تاني</button></div></div>`;
   return html;
+}
+
+// Each strategy on this stock, measured as AHMED trades: buy on the signal, sell within one month.
+function strategiesBlock(d) {
+  const rows = strategyRows(d);
+  if (!rows.length) return "";
+  const n = (x, dd = 1) => `<span class="num">${x >= 0 ? "+" : ""}${fmt(x, dd)}%</span>`;
+  const b = rows[0].base;
+  return `<h4>الاستراتيجيات على السهم ده (شراء ومسك شهر بالكتير)</h4>
+    ${rows.map((r) => `<div class="pat"><div class="row"><b>${esc(r.name)}</b>
+      <span class="tag ${r.verdict === "edge" ? "go" : r.verdict === "none" ? "stop" : ""}">${VERDICT20_AR[r.verdict]}</span></div>
+      <div class="small">${r.signal ? `<b class="good">✓ فيه إشارة دلوقتي</b>` : r.gap != null && r.gap > 0 ? `مفيش إشارة · السعر محتاج يطلع ${n(r.gap)} عشان يدّي إشارة` : r.rot ? "مش من أقوى 5 أسهم دلوقتي" : "مفيش إشارة دلوقتي"}</div>
+      <div class="small">من كل 100 صفقة: <b>${fmt(r.m.win, 0)}</b> بتكسب بمتوسط ${n(r.m.aw)}، و<b>${fmt(100 - r.m.win, 0)}</b> بتخسر بمتوسط ${n(r.m.al)}. متوسط الصفقة بعد المصاريف ${n(r.m.avg, 2)}، ومدتها حوالي ${fmt(r.m.days, 0)} يوم تداول (<span class="num">${fmt(r.m.n, 0)}</span> صفقة من 2016).</div>
+      ${r.m.short?.n ? `<div class="small">لو بعت بسرعة (عند +10% أو بعد 5 أيام): الـ +10% حصلت في <b>${fmt(r.m.short.hit10, 0)}%</b> بس من الصفقات، ومتوسط الصفقة بعد المصاريف ${n(r.m.short.avg, 2)}.</div>` : ""}
+      ${r.mine ? `<div class="small muted">على السهم ده بالذات: ${r.mine.n} صفقة، كسبت ${fmt(r.mine.win, 0)}% منها، ومتوسطها ${n(r.mine.avg)}.</div>` : ""}
+    </div>`).join("")}
+    ${b ? `<p class="small muted">للمقارنة: لو اشتريت أي سهم سايل في أي يوم ومسكته شهر: بيكسب ${fmt(b.win, 0)}% من المرات، ومتوسط الصفقة ${n(b.avg, 2)}. "ليها ميزة" = متوسطها أعلى من كده بنقطة على الأقل في 2016–2021 وفي 2022–2026 كل واحدة لوحدها.</p>` : ""}`;
 }
 
 async function runQuick() {

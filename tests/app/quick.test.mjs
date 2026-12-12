@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { combine, appVote, quickNumbers } from "../../docs/js/quick.js";
+import { combine, appVote, quickNumbers, strategyRows } from "../../docs/js/quick.js";
 
 test("combine votes", () => {
   assert.equal(combine([{ dir: "positive" }, { dir: "positive" }, { dir: "neutral" }]).level, "up");
@@ -9,10 +9,14 @@ test("combine votes", () => {
   assert.equal(combine([{ dir: "negative" }, { dir: "negative" }]).level, "down");
 });
 
-test("app votes only on the F5 signal", () => {
-  assert.equal(appVote({ f5: { signal: true } }).dir, "positive");
-  assert.equal(appVote({ f5: { signal: false } }).dir, "neutral");
+test("app votes only on a strategy with an edge", () => {
+  const st = (id, verdict, sig) => ({ id, name: id, m20: { verdict }, me: [sig, 2, 0, null, null] });
+  assert.equal(appVote({ strat: [st("F5", "edge", 1)] }).dir, "positive");
+  assert.equal(appVote({ strat: [st("BBS", "none", 1), st("F5", "edge", 0)] }).dir, "neutral");
+  assert.equal(appVote({ strat: [st("G6", "edge", 1)] }).dir, "neutral");     // G6 = F5 at one month: hidden
+  assert.equal(appVote({ f5: { signal: true } }).dir, "positive");            // old files without strat
   assert.equal(appVote({}).dir, "neutral");
+  assert.deepEqual(strategyRows({ strat: [st("BBS", "none", 0), st("F5", "edge", 1)] }).map((r) => r.id), ["F5", "BBS"]);
 });
 
 test("numbers follow the direction", () => {

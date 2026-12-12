@@ -289,6 +289,20 @@ def build(conn, out_dir: Path) -> dict:
     except Exception as e:   # noqa: BLE001
         print(f"forecast failed: {e}")
         fc = {}
+    cmp_doc, strat_rows = None, []
+    try:   # several strategies side by side (research/compare.py); never break the other files
+        from ..research import compare
+        egx30 = panel.benchmark_series(conn, "EGX30", p.dates)
+        cmp_doc = compare.app_file(p, egx30, names)
+        for s in cmp_doc["strategies"]:
+            st = s["stats"]
+            strat_rows.append(({"id": s["id"], "name": s["name"], "verdict": s["verdict"], "rot": s["rotation"],
+                                "win": st.get("win_rate_pct"), "avg": st.get("avg_ret_pct"),
+                                "aw": st.get("avg_win_pct"), "al": st.get("avg_loss_pct"),
+                                "days": st.get("median_days"), "n": st.get("trades"), "m20": s["m20"],
+                                "base20": cmp_doc["m20_baseline"]}, s.pop("_by_symbol")))
+    except Exception as e:   # noqa: BLE001
+        print(f"strategies.json failed: {e}")
     srows = {r["symbol"]: r for r in scores.to_dict("records")} if "symbol" in scores else {}
     index, written = [], 0
     for sym in p.close.columns:
@@ -307,6 +321,7 @@ def build(conn, out_dir: Path) -> dict:
         doc = stock_file(sym, names.get(sym, ""), scored, excluded, signal, full, f, hist)
         doc["rs"] = rs.get(sym)
         doc["fc"] = fc.get(sym)
+        doc["strat"] = [{**info, "me": by.get(sym)} for info, by in strat_rows]
         (out_dir / "stocks" / f"{sym}.json").write_text(
             json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
         written += 1
@@ -331,14 +346,9 @@ def build(conn, out_dir: Path) -> dict:
     if gold:
         (out_dir / "gold.json").write_text(
             json.dumps(gold, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
-    try:   # several strategies side by side (research/compare.py); never break the other files
-        from ..research import compare
-        egx30 = panel.benchmark_series(conn, "EGX30", p.dates)
-        cmp_doc = compare.app_file(p, egx30, names)
+    if cmp_doc:
         (out_dir / "strategies.json").write_text(
             json.dumps(cmp_doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
-    except Exception as e:   # noqa: BLE001
-        print(f"strategies.json failed: {e}")
     meta = {"schema_version": SCHEMA_VERSION,
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "data_date": str(p.dates[-1].date()), "count": len(index), "gold": bool(gold),
