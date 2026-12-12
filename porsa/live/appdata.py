@@ -283,6 +283,12 @@ def build(conn, out_dir: Path) -> dict:
     f5 = f5_status(p)
     market = market_block(conn, p)
     rs = rel_strength(conn, p)
+    try:   # "what usually happened next" for the simple forecast screen; never break the other files
+        from . import forecast
+        fc = forecast.current(p, panel.benchmark_series(conn, "EGX30", p.dates))
+    except Exception as e:   # noqa: BLE001
+        print(f"forecast failed: {e}")
+        fc = {}
     srows = {r["symbol"]: r for r in scores.to_dict("records")} if "symbol" in scores else {}
     index, written = [], 0
     for sym in p.close.columns:
@@ -300,6 +306,7 @@ def build(conn, out_dir: Path) -> dict:
         f = f5.loc[sym] if sym in f5.index else None
         doc = stock_file(sym, names.get(sym, ""), scored, excluded, signal, full, f, hist)
         doc["rs"] = rs.get(sym)
+        doc["fc"] = fc.get(sym)
         (out_dir / "stocks" / f"{sym}.json").write_text(
             json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
         written += 1

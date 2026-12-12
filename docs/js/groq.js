@@ -49,13 +49,13 @@ Cover: latest news, official disclosures, financial results (period, revenue, pr
 capital changes, analyst views, sector and macro facts that matter. Say clearly if you found little.`;
 
 // Returns {notes, sources, model}. Throws on failure.
-export async function groqResearch(key, question) {
+export async function groqResearch(key, question, system = RESEARCH_SYSTEM) {
   let first = null;
   for (const model of GROQ_SEARCH_MODELS) {
     const t0 = Date.now();
     const { status, j } = await postJson(URL_, { Authorization: `Bearer ${key}` }, {
       model, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low",
-      messages: [{ role: "system", content: RESEARCH_SYSTEM }, { role: "user", content: question }],
+      messages: [{ role: "system", content: system }, { role: "user", content: question }],
     });
     if (status === 200) {
       const msg = j?.choices?.[0]?.message || {};
