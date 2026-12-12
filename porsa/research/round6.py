@@ -182,10 +182,56 @@ def main():
     conn = sqlite3.connect(config.DB_PATH)
     p = build(conn)
     text = "\n".join(["# Round 6 results", "", "Protocol: reports/research/round6_protocol.md", ""]
-                     + part_a(p, conn) + part_b(p, conn) + part_c(p))
+                     + part_a(p, conn) + part_b(p, conn) + part_c(p) + part_d(p, conn))
     (OUT / "round6_results.md").write_text(text, encoding="utf-8")
     print(text)
 
 
 if __name__ == "__main__":
     main()
+
+
+# ---------- D. up/down balance of the range ----------
+
+def part_d(p, conn) -> list[str]:
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    d = dataset(p, conn)
+    feats = [c for c in d.columns if c not in ("date", "sym", "half", "period") and not c.startswith("y")]
+    d = d.dropna(subset=feats)
+    out = ["## D. Up/down balance of the range (skew quintiles; Q5 = most room up)", ""]
+    passes = []
+    mk = lambda q: HistGradientBoostingRegressor(loss="quantile", quantile=q, max_depth=3, max_iter=200,
+                                                 learning_rate=0.05, random_state=0)
+    for h in (5, 10, 20):
+        y = f"y{h}"
+        dd = d.dropna(subset=[y])
+        tr = dd[(dd["half"] == "A") & (dd["period"] == "2016-21")]
+        X = tr[feats].to_numpy(float)
+        q10, q90 = mk(0.1).fit(X, tr[y]), mk(0.9).fit(X, tr[y])
+        clf = HistGradientBoostingClassifier(max_depth=3, max_iter=200, learning_rate=0.05,
+                                             random_state=0).fit(X, (tr[y] > 0).astype(int))
+        skew = lambda Z: (q90.predict(Z) + q10.predict(Z)) / (q90.predict(Z) - q10.predict(Z))
+        cuts = np.quantile(skew(X), [0.2, 0.4, 0.6, 0.8])
+        out += [f"### {h} days", "", "| test | quintile | n | rose | mean move | mean P(up) model | skew range |",
+                "|---|---|---|---|---|---|---|"]
+        ok = True
+        for tname, te in (("B 2022-26", dd[(dd["half"] == "B") & (dd["period"] == "2022-26")]),
+                          ("A 2022-26", dd[(dd["half"] == "A") & (dd["period"] == "2022-26")])):
+            Z = te[feats].to_numpy(float)
+            sk = skew(Z)
+            qi = np.searchsorted(cuts, sk)
+            pu = clf.predict_proba(Z)[:, 1]
+            r = te[y].to_numpy()
+            ups = {}
+            for k in range(5):
+                m = qi == k
+                ups[k] = ((r[m] > 0).mean(), r[m].mean())
+                out.append(f"| {tname} | Q{k + 1} | {m.sum()} | {100 * ups[k][0]:.1f}% | {100 * ups[k][1]:+.2f}% | "
+                           f"{100 * pu[m].mean():.1f}% | {sk[m].min():+.2f}..{sk[m].max():+.2f} |")
+            if not (ups[4][0] - ups[0][0] >= 0.05 and ups[4][1] - ups[0][1] >= 0.01):
+                ok = False
+        if ok:
+            passes.append(f"{h}d")
+        out.append("")
+    out += ["**D verdict: " + (("PASS for " + ", ".join(passes)) if passes else "nothing passed") + "**", ""]
+    return out

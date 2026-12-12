@@ -807,12 +807,17 @@ function rangeCastCard(d) {
   if (!r) return "";
   const rows = ["5", "10", "20"].filter((h) => r[h]).map((h) => {
     const x = r[h];
-    return `<dt>خلال <span class="num">${h}</span> يوم تداول</dt><dd>بين ${price(x.lo)} ${pct(x.lo_pct)} و ${price(x.hi)} ${pct(x.hi_pct)}</dd>`;
+    const up = Math.max(x.hi_pct, 0), dn = Math.max(-x.lo_pct, 0), tot = up + dn || 1;
+    const bar = `<div style="display:flex;height:6px;border-radius:3px;overflow:hidden;margin-top:4px" aria-hidden="true">
+      <span style="width:${(100 * dn / tot).toFixed(0)}%;background:var(--bad,#c0392b)"></span><span style="width:${(100 * up / tot).toFixed(0)}%;background:var(--good,#1e8e3e)"></span></div>`;
+    return `<dt>خلال <span class="num">${h}</span> يوم تداول</dt><dd>بين ${price(x.lo)} ${pct(x.lo_pct)} و ${price(x.hi)} ${pct(x.hi_pct)}
+      <div class="small muted">مساحة الطلوع ${pct(x.hi_pct)} مقابل النزول ${pct(x.lo_pct)}</div>${bar}</dd>`;
   }).join("");
   const m = r["20"]?.inside_pct ?? r["10"]?.inside_pct;
   return `<div class="card"><div class="row"><span>المدى المتوقع للسعر</span><span class="tag">ثقة ~80%</span></div>
     <dl class="kv" style="margin-top:8px">${rows}</dl>
-    <p class="small muted">المدى بيتظبط كل يوم على غلطه في آخر 60 يوم. في الاختبار على 2022–2026 (سنين النموذج مشافهاش)، السعر الحقيقي وقع جوه المدى ده في <span class="num">${fmt(m, 0)}%</span> من المرات. ده مدى الحركة، مش توقع طالع ولا نازل: توقع الاتجاه اتجرب وطلع زي رمي العملة (حوالي 50%).</p></div>`;
+    <p class="small muted">المدى بيتظبط كل يوم على غلطه في آخر 60 يوم. في الاختبار على 2022–2026 (سنين النموذج مشافهاش)، السعر الحقيقي وقع جوه المدى ده في <span class="num">${fmt(m, 0)}%</span> من المرات. ده مدى الحركة، مش توقع طالع ولا نازل: توقع الاتجاه اتجرب وطلع زي رمي العملة (حوالي 50%).</p>
+    <p class="small muted"><b>ميزان الطلوع والنزول:</b> الشريط بيوضح المدى مايل لفوق ولا لتحت. اختبرناه على 2022–2026: الأسهم اللي مداها مايل لفوق <b>مطلعتش أكتر</b> من اللي مداها مايل لتحت (الاتنين حوالي 50–53%). فخده مقياس للمخاطرة، مش للاتجاه.</p></div>`;
 }
 
 function viewStockDetail() {
