@@ -19,6 +19,8 @@ and G6 it is NOT a clean test any more.
 """
 from __future__ import annotations
 
+import dataclasses
+
 from datetime import datetime, timezone
 
 import numpy as np
@@ -143,6 +145,9 @@ def evaluate(p: panel.Panel, s: dict, egx30: pd.Series | None, fill: str = FILL)
            "avg_ret_pct": float(r.mean()) if len(r) else None,
            "median_ret_pct": float(r.median()) if len(r) else None,
            "avg_days": float(tr["days"].mean()) if len(r) else None,
+           "avg_win_pct": float(r[r > 0].mean()) if (r > 0).any() else None,
+           "avg_loss_pct": float(r[r <= 0].mean()) if (r <= 0).any() else None,
+           "median_days": float(tr["days"].median()) if len(r) else None,
            "cagr_pct": report._cagr(eq), "max_dd_pct": report._max_dd(eq),
            "exposure_pct": float(port.exposure.reindex(eq.index).mean() * 100)}
     sub = {"dev": (None, config.OOS_START), "recent": (config.OOS_START, None)}
@@ -166,6 +171,7 @@ def evaluate(p: panel.Panel, s: dict, egx30: pd.Series | None, fill: str = FILL)
     out["mmf_cagr_pct"] = report._cagr(mmf)
     out["_equity"] = eq
     out["_trades"] = port.trades
+    out["_all_trades"] = tr
     return out
 
 
@@ -195,6 +201,75 @@ def today_picks(p: panel.Panel, s: dict, max_n: int = 10) -> list[dict]:
                     "est_stop_pct": round((stop / c - 1) * 100, 2) if stop else None,
                     "ret120_pct": round(float(r120) * 100, 2) if pd.notna(r120) else None})
     return out
+
+
+def per_symbol(p: panel.Panel, s: dict, picks: list[dict], all_trades: pd.DataFrame) -> dict:
+    """For every stock: [signal today 0/1, % the price must still rise to trigger (breakout-type, else None),
+    past trades of this strategy on this stock, their win %, their average %]."""
+    i = len(p.dates) - 1
+    c = p.close_ff.iloc[i]
+    gap = None
+    if s["family"] in ("breakout", "high52"):
+        nn = s["params"].get("n", 55)
+        if s["build"] is _h52:
+            prior = p.close_ff.rolling(250, min_periods=200).max().shift(1).iloc[i]
+        else:
+            prior = p.high.shift(1).rolling(nn, min_periods=nn).max().iloc[i]
+        gap = (prior / c - 1) * 100
+    hits = {x["symbol"] for x in picks}
+    by = all_trades.groupby("symbol")["ret_pct"] if not all_trades.empty else None
+    out = {}
+    for sym in p.close.columns:
+        g = _clean(gap.get(sym)) if gap is not None else None
+        row = [1 if sym in hits else 0, round(max(g, 0.0), 2) if g is not None else None, 0, None, None]
+        if by is not None and sym in by.groups:
+            t = by.get_group(sym)
+            row[2:] = [int(len(t)), round(float((t > 0).mean() * 100), 1), round(float(t.mean()), 2)]
+        out[sym] = row
+    return out
+
+
+MONTH = 20   # trading days: AHMED's holding period (about one month)
+
+
+def _trade_stats(tr: pd.DataFrame, start) -> dict:
+    t = tr[pd.to_datetime(tr["entry_date"]) >= start] if not tr.empty else tr
+    r = t["ret_pct"] if not t.empty else pd.Series(dtype=float)
+    oos = pd.Timestamp(config.OOS_START)
+    ed = pd.to_datetime(t["entry_date"]) if not t.empty else pd.Series(dtype="datetime64[ns]")
+    f = lambda x: _clean(float(x)) if len(r) and pd.notna(x) else None
+    return {"n": int(len(r)), "win": f((r > 0).mean() * 100), "avg": f(r.mean()),
+            "aw": f(r[r > 0].mean()), "al": f(r[r <= 0].mean()), "days": f(t["days"].median()) if len(r) else None,
+            "avg_dev": f(r[ed < oos].mean()), "avg_recent": f(r[ed >= oos].mean())}
+
+
+def monthly_baseline(p: panel.Panel) -> dict:
+    """Any top-50 liquid stock, bought every 20th day, same stop as F5, sold after 20 days."""
+    liq = strategies.liquid(p, 50)
+    every = np.repeat((np.arange(len(p.dates)) % MONTH == 0)[:, None], p.close.shape[1], axis=1)
+    sig = engine.Signals(entry=liq & every, priority=pd.DataFrame(0.0, index=p.dates, columns=p.close.columns))
+    r = dataclasses.replace(rules_for(BY_ID["F5"], slots_override=None), max_hold=MONTH)
+    return _trade_stats(engine.simulate(p, sig, r).trades, p.dates[0] + pd.Timedelta(days=365))
+
+
+def monthly(p: panel.Panel, s: dict, base: dict) -> tuple[dict, pd.DataFrame]:
+    """Every signal of the strategy, same stops, but sold after at most 20 trading days.
+    Verdict rule fixed before looking (no tuning): 'edge' if the average trade after costs beats the
+    baseline by >= 1 point in BOTH 2016-2021 and 2022+, 'weak' if it beats it in both, else 'none'."""
+    sig = signals(p, s)
+    r = dataclasses.replace(rules_for(s, slots_override=None), max_hold=MONTH)
+    tr = engine.simulate(p, sig, r).trades
+    st = _trade_stats(tr, p.dates[0] + pd.Timedelta(days=365))
+    d = [(st[k] or -99) - (base[k] or 0) for k in ("avg_dev", "avg_recent")]
+    st["verdict"] = "edge" if min(d) >= 1 else "weak" if min(d) > 0 else "none"
+    # AHMED's short style: sell at +10% (limit order) or after 5 trading days, whichever first
+    rs = dataclasses.replace(rules_for(s, slots_override=None), max_hold=5, target_pct=10.0, trail_atr=None)
+    ts = engine.simulate(p, sig, rs).trades
+    ts = ts[pd.to_datetime(ts["entry_date"]) >= p.dates[0] + pd.Timedelta(days=365)] if not ts.empty else ts
+    st["short"] = {"n": int(len(ts)), "avg": _clean(float(ts["ret_pct"].mean())) if len(ts) else None,
+                   "win": _clean(float((ts["ret_pct"] > 0).mean() * 100)) if len(ts) else None,
+                   "hit10": _clean(float((ts["reason"] == "target").mean() * 100)) if len(ts) else None}
+    return st, tr
 
 
 def near_misses(p: panel.Panel, s: dict, n: int = 5) -> list[dict]:
@@ -264,11 +339,15 @@ def _clean(v):
 
 def app_file(p: panel.Panel, egx30: pd.Series | None, names: dict) -> dict:
     out = []
+    base = monthly_baseline(p)
     for s in STRATEGIES:
         r = evaluate(p, s, egx30, FILL)
         trades = r["_trades"]
         v, v_ar = verdict(r)
-        picks = today_picks(p, s)
+        picks = today_picks(p, s, max_n=1000)
+        m20, m20_trades = monthly(p, s, base)
+        by_sym = per_symbol(p, s, picks, m20_trades)
+        picks = picks[:10]
         for x in picks:
             x["name"] = names.get(x["symbol"])
         recent = []
@@ -294,6 +373,8 @@ def app_file(p: panel.Panel, egx30: pd.Series | None, names: dict) -> dict:
             "yearly": [{k: _clean(val) for k, val in y.items()} for y in r.get("yearly", [])],
             "picks": picks, "near": near_misses(p, s), "recent_trades": recent, "holding": held,
             "rotation": s["family"] == "rotation",
+            "m20": m20,
+            "_by_symbol": by_sym,
         })
     order = {"strong": 0, "mixed": 1, "weak": 2}
     out.sort(key=lambda x: (order[x["verdict"]], -(x["stats"].get("cagr_pct") or -1e9)))
@@ -304,4 +385,5 @@ def app_file(p: panel.Panel, egx30: pd.Series | None, names: dict) -> dict:
         "note": "every order fills at the next day's close (+slippage + Thndr fees); stops checked on the close; "
                 "idle money in a money market fund; first year of data = indicator warm-up",
         "strategies": out,
+        "m20_baseline": base,
     }

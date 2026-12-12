@@ -147,3 +147,16 @@ def test_forecast_lookup_and_stock_file(tmp_path, monkeypatch):
     appdata.build(conn, out)
     s = json.loads((out / "stocks" / "S0.json").read_text())
     assert "fc" in s
+
+
+def test_stock_file_has_monthly_strategy_rows(tmp_path):
+    conn = _db(tmp_path, n_stocks=4, n=700)
+    storage.save_benchmark(conn, "EGX30", _bars(700, start=10000, seed=11).drop(columns="volume"), "test")
+    out = tmp_path / "app"
+    appdata.build(conn, out)
+    s = json.loads((out / "stocks" / "S0.json").read_text())
+    ids = {x["id"] for x in s["strat"]}
+    assert {"F5", "G6", "C3", "MOM", "BBS"} <= ids
+    for x in s["strat"]:
+        assert x["m20"]["verdict"] in ("edge", "weak", "none") and len(x["me"]) == 5
+    assert "_by_symbol" not in (out / "strategies.json").read_text()

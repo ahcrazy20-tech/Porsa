@@ -37,6 +37,7 @@ class Rules:
     stop_atr: float | None = 2.0     # initial stop = entry open - k x ATR (signal day)
     trail_atr: float | None = None   # trailing stop = highest close since entry - k x ATR
     target_atr: float | None = None  # take profit at entry + k x ATR
+    target_pct: float | None = None  # take profit at entry + k % (a resting limit sell)
     max_hold: int | None = 20        # exit at the next open after this many days
     sizing: str = "equal"            # equal | risk
     risk_pct: float = 1.0            # sizing=risk: % of equity lost if the stop is hit
@@ -185,6 +186,8 @@ def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None 
                         x[j] + rules.target_atr * a if rules.target_atr else np.inf)
                     if np.isnan(target):
                         target = np.inf
+                    if rules.target_pct:
+                        target = min(target, x[j] * (1 + rules.target_pct / 100))
                     if x[j] <= stop or x[j] >= target:
                         continue
                     slip = config.SLIPPAGE_LIQUID if (LR[i - 1, j] <= LIQUID_TOP_RANK or

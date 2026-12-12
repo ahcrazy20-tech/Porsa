@@ -28,7 +28,8 @@ const TREND_AR = { up: "صاعد", down: "نازل", mixed: "متذبذب", unkn
 export function appSummary(doc) {
   const ind = doc.ind || {};
   const p = [`الاتجاه ${TREND_AR[ind.trend] || "?"}`, `RSI ${ind.rsi ?? "?"}`];
-  if (doc.f5) p.push(doc.f5.signal ? "فيه إشارة اختراق F5" : "مفيش إشارة اختراق");
+  const sigs = strategyRows(doc).filter((r) => r.signal).map((r) => r.id);
+  p.push(sigs.length ? `فيه إشارة من: ${sigs.join("، ")}` : "مفيش إشارة من استراتيجيات التطبيق");
   const s = doc.fc?.stats?.[QUICK_H];
   if (s) p.push(`في حالات شبه دي في الماضي: بعد ${QUICK_H} أيام نص المرات كان بين ${s.p25}% و ${s.p75}%، وطلع في ${s.up_pct}% من المرات`);
   return `قراءة التطبيق للأرقام: ${p.join("، ")}.`;
@@ -48,11 +49,27 @@ export const LEVEL_AR = {
   up: "الأرجح يطلع", lean_up: "يميل للصعود", flat: "مفيش اتجاه واضح", lean_down: "يميل للنزول", down: "الأرجح ينزل",
 };
 
-// The app's own vote: only the breakout signal had a measured edge; everything else = no opinion.
+// The app's own vote: +1 only if a strategy that held up with a one-month hold signals today.
 export function appVote(doc) {
-  if (doc.f5?.signal) return { who: "التطبيق", dir: "positive", conf: null, why: "فيه إشارة اختراق F5 (الوحيدة اللي ليها ميزة في اختبارنا)" };
-  return { who: "التطبيق", dir: "neutral", conf: null, why: "مفيش إشارة مجرّبة النهارده، فالتطبيق ملوش رأي في الاتجاه" };
+  const hits = strategyRows(doc).filter((r) => r.signal && r.verdict === "edge");
+  if (hits.length) return { who: "التطبيق", dir: "positive", conf: null, why: `فيه إشارة ${hits.map((r) => r.id).join(" و ")} (ليها ميزة في الاختبار)` };
+  if (!doc.strat?.length && doc.f5?.signal) return { who: "التطبيق", dir: "positive", conf: null, why: "فيه إشارة اختراق F5" };
+  const weak = strategyRows(doc).filter((r) => r.signal);
+  return { who: "التطبيق", dir: "neutral", conf: null,
+    why: weak.length ? `فيه إشارة ${weak.map((r) => r.id).join(" و ")} بس ملهاش ميزة واضحة لمدة شهر` : "مفيش إشارة من الاستراتيجيات المجرّبة النهارده" };
 }
+
+// One row per strategy, measured with a one-month hold (20 trading days). G6 has the same entry as F5,
+// so with a one-month hold it is the same trades: shown once.
+export function strategyRows(doc) {
+  return (doc.strat || []).filter((x) => x.id !== "G6" && x.m20).map((x) => {
+    const me = x.me || [];
+    return { id: x.id, name: x.name, verdict: x.m20.verdict, signal: me[0] === 1, gap: me[1] ?? null,
+      mine: me[2] ? { n: me[2], win: me[3], avg: me[4] } : null, m: x.m20, base: x.base20, rot: x.rot };
+  }).sort((a, b) => ({ edge: 0, weak: 1, none: 2 }[a.verdict] - { edge: 0, weak: 1, none: 2 }[b.verdict]));
+}
+
+export const VERDICT20_AR = { edge: "ليها ميزة", weak: "ميزة ضعيفة", none: "ملهاش ميزة" };
 
 // Plain sentences with the numbers for the headline horizon.
 export function quickNumbers(fc, level, h = QUICK_H) {
