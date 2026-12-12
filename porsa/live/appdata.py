@@ -289,6 +289,12 @@ def build(conn, out_dir: Path) -> dict:
     except Exception as e:   # noqa: BLE001
         print(f"forecast failed: {e}")
         fc = {}
+    try:   # expected 70% range per stock (round 5 quantile models); never break the other files
+        from . import rangecast
+        rng = rangecast.current(p, conn)
+    except Exception as e:   # noqa: BLE001
+        print(f"range forecast failed: {e}")
+        rng = {}
     cmp_doc, strat_rows = None, []
     try:   # several strategies side by side (research/compare.py); never break the other files
         from ..research import compare
@@ -321,6 +327,7 @@ def build(conn, out_dir: Path) -> dict:
         doc = stock_file(sym, names.get(sym, ""), scored, excluded, signal, full, f, hist)
         doc["rs"] = rs.get(sym)
         doc["fc"] = fc.get(sym)
+        doc["rng"] = rng.get(sym)
         doc["strat"] = [{**info, "me": by.get(sym)} for info, by in strat_rows]
         (out_dir / "stocks" / f"{sym}.json").write_text(
             json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")

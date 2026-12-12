@@ -269,6 +269,13 @@ def run(conn, start_equity: float | None = None) -> dict:
     except Exception as e:   # noqa: BLE001  the F5 report must still go out
         out["g6"] = None
         out["today"]["notes"].append(f"G6 paper portfolio failed: {e}")
+    try:   # live record of the ~70% ranges + untested top 10 by score; never break the report
+        from .. import scoring
+        from . import forecast_log, rangecast
+        flog = forecast_log.update(p, rangecast.current(p, conn), scoring.analyze_all(conn))
+        out["forecast_log"] = {"data_date": flog["data_date"], "totals": flog["totals"]}
+    except Exception as e:   # noqa: BLE001
+        out["today"]["notes"].append(f"forecast log failed: {e}")
     config.LATEST_JSON.parent.mkdir(parents=True, exist_ok=True)
     config.LATEST_JSON.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False, indent=1) + "\n",
                                   encoding="utf-8")
