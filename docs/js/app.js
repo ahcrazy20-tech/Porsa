@@ -801,6 +801,20 @@ function scanner(idx) {
     <div class="list">${oversold.map(stockRow).join("")}</div></div>` : ""}`;
 }
 
+// Expected range with ~70% confidence (porsa/live/rangecast.py, tested in research round 5).
+function rangeCastCard(d) {
+  const r = d.rng?.h;
+  if (!r) return "";
+  const rows = ["5", "10", "20"].filter((h) => r[h]).map((h) => {
+    const x = r[h];
+    return `<dt>خلال <span class="num">${h}</span> يوم تداول</dt><dd>بين ${price(x.lo)} ${pct(x.lo_pct)} و ${price(x.hi)} ${pct(x.hi_pct)}</dd>`;
+  }).join("");
+  const m = r["20"]?.inside_pct ?? r["10"]?.inside_pct;
+  return `<div class="card"><div class="row"><span>المدى المتوقع للسعر</span><span class="tag">ثقة ~70%</span></div>
+    <dl class="kv" style="margin-top:8px">${rows}</dl>
+    <p class="small muted">في الاختبار على 2022–2026 (سنين النموذج مشافهاش)، السعر الحقيقي وقع جوه المدى ده في <span class="num">${fmt(m, 0)}%</span> من المرات. ده مدى الحركة، مش توقع طالع ولا نازل: توقع الاتجاه اتجرب وطلع زي رمي العملة (حوالي 50%).</p></div>`;
+}
+
 function viewStockDetail() {
   const sym = state.sym;
   const d = state.docs[`stocks/${sym}.json`];
@@ -818,7 +832,8 @@ function viewStockDetail() {
     <div class="muted small ltr" style="text-align:right">${esc(d.name || "")}</div>
     <div class="muted small">إقفال <span class="num">${esc(d.date)}</span>${d.excluded ? ` · <span class="tag">${esc(exclAr(d.excluded))}</span>` : ""}</div>
     ${chgLine(d.chg)}</div>
-  ${quickCard(d)}`;
+  ${quickCard(d)}
+  ${rangeCastCard(d)}`;
   if (!state.full) {
     return html + `<div class="btns"><button class="btn ghost" data-full="1">عرض التحليل الكامل (شارت، مؤشرات، F5، AI)</button></div>`;
   }
