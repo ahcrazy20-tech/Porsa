@@ -38,3 +38,17 @@ the first trading day after it, and turn of month (last day + first 3 days).
 - PASS (volatility effect): |return| ratio >= 1.15 (or <= 0.87) in both periods.
   A passed volatility effect may scale the range on those days.
 Tries: 4 day types x 2 effects = 8.
+
+## Addendum D (2026-12-12, written before running): up/down balance of the range
+AHMED asked whether the range can say how likely up vs down is.
+- Shape of the raw band (round 5 quantile models, trained on half A 2016-21):
+  skew = (q90 + q10) / (q90 - q10)   (> 0 = more room up than down).
+- Quintile cut points of skew are fixed on the training data. On each test set
+  (half B 2022-26, half A 2022-26) and each H in 5/10/20 we report, per quintile:
+  share of real moves that ended up (> 0), mean move, and the mean of P(up) from
+  the round 5 direction classifier.
+- PASS (per H): share up in the top quintile minus the bottom quintile >= 5 points
+  AND mean move spread >= +1 point, in BOTH test sets.
+- If it passes, the app may show the measured "rose N% of the time" for the
+  stock's quintile. If not, the app shows the band's up/down room only, with
+  a plain note that it does not predict direction. Tries: 3 horizons.
