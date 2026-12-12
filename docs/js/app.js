@@ -820,6 +820,35 @@ function rangeCastCard(d) {
     <p class="small muted"><b>ميزان الطلوع والنزول:</b> الشريط بيوضح المدى مايل لفوق ولا لتحت. اختبرناه على 2022–2026: الأسهم اللي مداها مايل لفوق <b>مطلعتش أكتر</b> من اللي مداها مايل لتحت (الاتنين حوالي 50–53%). فخده مقياس للمخاطرة، مش للاتجاه.</p></div>`;
 }
 
+// Before you buy: costs, the money-market hurdle and a size hint from market volatility (research round 7).
+function tradeCheckCard(d) {
+  const sz = state.index?.sizing;
+  const amt = state.tcAmt || 20000;
+  const c = costs();
+  const liquid = (d.levels?.value_m_egp ?? 0) >= 5;
+  const slip = liquid ? c.slippage_liquid_pct : c.slippage_thin_pct;
+  const rt = roundTripCostPct(amt, slip, c);
+  const mmf = sz ? (sz.mmf_rate_pct * 30) / 365 : null;
+  const need = rt + (mmf ?? 0);
+  const hi20 = d.rng?.h?.["20"]?.hi_pct;
+  const valueM = d.levels?.value_m_egp;
+  let html = `<div class="card"><h3>🧾 قبل ما تشتري</h3>
+    <div class="row" style="gap:8px;margin:6px 0"><span class="small">المبلغ</span><input id="tc-amt" inputmode="numeric" value="${amt}" style="max-width:120px" aria-label="المبلغ بالجنيه"><span class="small">جنيه</span></div>
+    <dl class="kv small">
+      <dt>مصاريف رايح جاي</dt><dd><span class="num" dir="ltr">${fmt(rt, 2)}%</span> (حوالي ${money(amt * rt / 100)}) <span class="muted">شاملة انزلاق ${fmt(slip, 1)}% لكل ناحية${liquid ? "" : "، السهم مش سايل قوي"}</span></dd>`;
+  if (mmf != null) html += `<dt>صندوق النقد في شهر</dt><dd><span class="num" dir="ltr">${fmt(mmf, 2)}%</span> <span class="muted">(${fmt(sz.mmf_rate_pct, 1)}% في السنة تقريبا، من غير مخاطرة)</span></dd>
+      <dt>عشان تكسب أكتر من الصندوق</dt><dd><b>السهم لازم يطلع <span class="num" dir="ltr">+${fmt(need, 1)}%</span> في شهر</b>${hi20 != null ? ` · أعلى المدى المتوقع في 20 يوم ${pct(hi20)}` : ""}</dd>`;
+  html += `</dl>`;
+  if (hi20 != null && hi20 < need) html += `<p class="small bad">حتى أعلى المدى المتوقع مش بيغطي المصاريف + الصندوق. الصفقة دي محتاجة سبب قوي.</p>`;
+  if (valueM && amt > valueM * 1e6 * 0.02) html += `<p class="small bad">المبلغ أكبر من 2% من تداول السهم اليومي (${fmt(valueM, 1)} مليون): الانزلاق هيبقى أكبر من المحسوب. قسّم الشراء على كام يوم.</p>`;
+  if (sz) {
+    const f = sz.size_factor;
+    html += `<p class="small"><b>تذبذب السوق دلوقتي:</b> <span class="num" dir="ltr">${fmt(sz.mkt_vol_pct, 0)}%</span> في السنة (المعتاد ${fmt(sz.vol_target_pct, 0)}%). ${f < 1 ? `السوق عاصف: الحجم المقترح <b><span class="num" dir="ltr">${fmt(f * 100, 0)}%</span> من صفقتك العادية</b> (حوالي ${money(amt * f)}).` : "السوق هادي: حجمك العادي مناسب."}</p>
+      <p class="small muted">اختبرنا تقليل الحجم وقت العاصفة (الجولة 7): مع F5 قلل أسوأ نزول وحسّن العائد للمخاطرة في 2022–26، ومع G6 ضيّع ربح في 2016–21. يعني إرشاد للحماية، مش قاعدة مضمونة.</p>`;
+  }
+  return html + `</div>`;
+}
+
 function viewStockDetail() {
   const sym = state.sym;
   const d = state.docs[`stocks/${sym}.json`];
@@ -838,7 +867,8 @@ function viewStockDetail() {
     <div class="muted small">إقفال <span class="num">${esc(d.date)}</span>${d.excluded ? ` · <span class="tag">${esc(exclAr(d.excluded))}</span>` : ""}</div>
     ${chgLine(d.chg)}</div>
   ${quickCard(d)}
-  ${rangeCastCard(d)}`;
+  ${rangeCastCard(d)}
+  ${tradeCheckCard(d)}`;
   if (!state.full) {
     return html + `<div class="btns"><button class="btn ghost" data-full="1">عرض التحليل الكامل (شارت، مؤشرات، F5، AI)</button></div>`;
   }
@@ -1521,6 +1551,11 @@ document.addEventListener("input", (e) => {
 });
 
 document.addEventListener("change", (e) => {
+  if (e.target.id === "tc-amt") {
+    const v = parseFloat(String(e.target.value).replace(/,/g, ""));
+    if (v > 0) state.tcAmt = v;
+    return render();
+  }
   if (e.target.id === "ai-prov") {
     const cfg = loadAi();
     cfg.provider = e.target.value;

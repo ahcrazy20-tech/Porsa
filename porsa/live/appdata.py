@@ -27,6 +27,7 @@ from .. import backtest, config, indicators, patterns, quality, scoring, storage
 from ..research import panel, strategies
 
 SCHEMA_VERSION = 1
+VOL_TARGET = 0.194   # round 7: median EW50 volatility 2016-21 (reports/research/round7_results.md)
 BARS = 260                     # ~1 year of daily bars per stock
 GOLD_BARS = 520                # ~2 years for gold (trades ~5 days a week)
 HORIZONS = (5, 20, 60)         # trading days ahead for the ranges
@@ -356,7 +357,18 @@ def build(conn, out_dir: Path) -> dict:
     if cmp_doc:
         (out_dir / "strategies.json").write_text(
             json.dumps(cmp_doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
-    meta = {"schema_version": SCHEMA_VERSION,
+    meta_sizing = None
+    try:   # round 7: money-market hurdle + market-volatility size hint for the stock page
+        from ..research import engine as _engine
+        mv = _engine.market_vol(p)
+        cbe = sorted(config.CBE_DEPOSIT_RATE)[-1][1]
+        vol = float(mv.iloc[-1])
+        meta_sizing = {"mmf_rate_pct": round(max(cbe - config.CASH_SPREAD, 0), 2),
+                       "mkt_vol_pct": round(vol * 100, 1), "vol_target_pct": round(VOL_TARGET * 100, 1),
+                       "size_factor": round(float(np.clip(VOL_TARGET / vol, 0.25, 1.0)), 2) if vol > 0 else 1.0}
+    except Exception as e:   # noqa: BLE001
+        print(f"sizing block failed: {e}")
+    meta = {"schema_version": SCHEMA_VERSION, "sizing": meta_sizing,
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "data_date": str(p.dates[-1].date()), "count": len(index), "gold": bool(gold),
             "score_note": "phase 3 backtest: the score alone had no edge after costs",

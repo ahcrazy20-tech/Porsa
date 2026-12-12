@@ -45,6 +45,7 @@ class Rules:
     max_gap: float = 0.05            # skip the buy if the open is > 5% above the signal close
     slip_mult: float = 1.0           # stress test: multiply slippage
     idle: str = "cash"               # what uninvested money does: cash (0%) | mmf | egx30
+    vol_target: float | None = None  # round 7: size x clip(vol_target / market vol, 0.25, 1) (annualised)
     fill: str = "open"               # open = legacy (data open, which is FAKE on EGX: it equals the
                                      # previous close on most days) | close = honest: every order fills
                                      # at the NEXT day's close and stops are checked on the close
@@ -93,6 +94,13 @@ class Result:
     info: dict = field(default_factory=dict)
 
 
+def market_vol(p: Panel, window: int = 20) -> pd.Series:
+    """Annualised volatility of the equal-weight top-50 index (round 7)."""
+    from .panel import market_index
+    m = market_index(p, 50)
+    return m.pct_change().rolling(window, min_periods=window).std() * np.sqrt(250)
+
+
 def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None = None) -> Result:
     """idle_index: price series of the index fund (needed when rules.idle == "egx30")."""
     O, H, L, C = (x.to_numpy(float) for x in (p.open, p.high, p.low, p.close))
@@ -122,6 +130,11 @@ def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None 
     else:
         idle_ret = np.zeros(n)
     switch_cost = IDLE_SWITCH_COST if rules.idle == "egx30" else 0.0
+
+    vol_scale = np.ones(n)
+    if rules.vol_target:
+        vol_scale = np.clip(rules.vol_target / market_vol(p).to_numpy(), 0.25, 1.0)
+        vol_scale = np.where(np.isfinite(vol_scale), vol_scale, 1.0)
 
     cash = START_EQUITY
     pos: dict[int, dict] = {}
@@ -203,6 +216,7 @@ def simulate(p: Panel, sig: Signals, rules: Rules, idle_index: pd.Series | None 
                             alloc = min(eq_prev * rules.risk_pct / 100 / dist, eq_prev * rules.max_weight)
                         else:
                             alloc = eq_prev / rules.slots
+                        alloc *= vol_scale[i - 1]            # signal day's market volatility
                         alloc = min(alloc, MAX_SHARE_OF_VOLUME * np.nan_to_num(VM[i - 1, j]),
                                     (cash - 10) / (1 + config.COST_PCT_PER_SIDE + config.FRA_PCT))
                         if alloc < MIN_ORDER_EGP:
