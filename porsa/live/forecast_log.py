@@ -11,6 +11,7 @@ Every trading day (daily job):
 Files:
     data/paper/forecast_pending.json  ranges waiting for their outcome (state)
     docs/data/forecast_log.json       what the app shows (totals, days, top 10 history)
+    docs/data/flog/SYM.json           day by day record for one stock (range, then the real close)
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ PENDING = config.ROOT_DIR / "data" / "paper" / "forecast_pending.json"
 LOG = config.ROOT_DIR / "docs" / "data" / "forecast_log.json"
 TOP_N = 10
 KEEP_TOP_DAYS = 250          # top 10 history kept in the app file (about a year)
+STOCK_DIR = config.ROOT_DIR / "docs" / "data" / "flog"
+KEEP_STOCK_DAYS = 250        # per-stock history kept (about a year)
 
 
 def _load(path: Path, default):
@@ -45,7 +48,8 @@ def _r(x, nd=2):
     return None if x is None or not np.isfinite(x) else round(float(x), nd)
 
 
-def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = LOG) -> dict:
+def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = LOG,
+           stock_dir: Path | None = STOCK_DIR) -> dict:
     """Score matured forecasts, then add today's. Returns the log."""
     log = _load(log_path, None) or _empty_log()
     pending = _load(pending_path, [])
@@ -61,6 +65,8 @@ def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = 
         return float(v) if np.isfinite(v) else None
 
     # 1. ranges that reached their horizon
+    touched: dict[str, list] = {}      # sym -> [(date, horizon, real close, inside/below/above)]
+    added: dict[str, dict] = {}        # sym -> today's new entry
     keep = []
     for row in pending:
         for h in HORIZONS:
@@ -83,6 +89,7 @@ def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = 
             dh["sum_ret"] = round(dh["sum_ret"] + ret, 4)
             dh["up"] += ret > 0
             row["done"].append(k)
+            touched.setdefault(row["sym"], []).append((row["date"], k, a, where))
         if len(row["done"]) < len([k for k in row["h"]]):
             keep.append(row)
     pending = keep
@@ -108,8 +115,9 @@ def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = 
             if r.get("date") != today:
                 continue
             c = float(p.close[sym].iat[-1])
-            pending.append({"date": today, "sym": sym, "c": c, "done": [],
-                            "h": {k: [v["lo"], v["hi"]] for k, v in r["h"].items()}})
+            hh = {k: [v["lo"], v["hi"]] for k, v in r["h"].items()}
+            pending.append({"date": today, "sym": sym, "c": c, "done": [], "h": hh})
+            added[sym] = {"d": today, "c": _r(c, 3), "rng": hh}
         if scores is not None and len(scores):
             ok = scores[(scores["excluded"].fillna("") == "") & scores["score"].notna()]
             ok = ok[ok["symbol"].isin(list(rng))].sort_values("score", ascending=False).head(TOP_N)
@@ -124,9 +132,32 @@ def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = 
     log["top10"] = [e for e in log["top10"] if e["date"] in set(days_kept)]
     log["data_date"] = today
 
+    if stock_dir is not None:
+        _write_stocks(stock_dir, touched, added)
+
     pending_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     pending_path.write_text(json.dumps(pending, separators=(",", ":")), encoding="utf-8")
     log_path.write_text(json.dumps(log, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
                         encoding="utf-8")
     return log
+
+
+def _write_stocks(stock_dir: Path, touched: dict, added: dict) -> None:
+    """Per-stock day by day file: each entry = one day's range, then the real close
+    (a{H}) and where it landed (w{H}: inside / below / above) once H days passed."""
+    stock_dir.mkdir(parents=True, exist_ok=True)
+    for sym in set(touched) | set(added):
+        path = stock_dir / f"{sym}.json"
+        doc = _load(path, None) or {"symbol": sym, "days": []}
+        by_date = {e["d"]: e for e in doc["days"]}
+        for date, k, a, where in touched.get(sym, []):
+            e = by_date.get(date)
+            if e is not None:
+                e[f"a{k}"] = _r(a, 3)
+                e[f"w{k}"] = where
+        if sym in added and added[sym]["d"] not in by_date:
+            doc["days"].append(added[sym])
+        doc["days"] = sorted(doc["days"], key=lambda e: e["d"])[-KEEP_STOCK_DAYS:]
+        path.write_text(json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
+                        encoding="utf-8")

@@ -18,17 +18,21 @@ def _rng(p, lo, hi):
 
 
 def test_scores_ranges_and_top10(tmp_path):
-    pend, log = tmp_path / "p.json", tmp_path / "l.json"
+    pend, log, sd = tmp_path / "p.json", tmp_path / "l.json", tmp_path / "flog"
     scores = pd.DataFrame({"symbol": ["AAA", "BBB"], "score": [80.0, 60.0], "signal": ["strong", ""],
                            "excluded": ["", ""]})
     p0 = _panel(30)
-    fl.update(p0, _rng(p0, 4.0, 10.6), scores, pend, log)
-    fl.update(p0, _rng(p0, 4.0, 10.6), scores, pend, log)        # same day twice: logged once
+    fl.update(p0, _rng(p0, 4.0, 10.6), scores, pend, log, sd)
+    fl.update(p0, _rng(p0, 4.0, 10.6), scores, pend, log, sd)        # same day twice: logged once
     p1 = _panel(36)                                             # 6 more days: only the 5-day horizon matured
-    L = fl.update(p1, {}, scores, pend, log)
+    L = fl.update(p1, {}, scores, pend, log, sd)
     assert L["totals"]["5"]["n"] == 2 and L["totals"]["10"]["n"] == 0
     # AAA rose 12.9 -> 13.4 (above 10.6), BBB stayed 5 (inside)
     assert L["totals"]["5"]["above"] == 1 and L["totals"]["5"]["inside"] == 1
     top = [e for e in L["top10"]]
     assert [e["sym"] for e in top] == ["AAA", "BBB"] and top[0]["r5"] > 0 and top[0]["in5"] is False
     assert "r10" not in top[0]
+
+    import json
+    a = json.loads((sd / "AAA.json").read_text())["days"]
+    assert len(a) == 1 and a[0]["w5"] == "above" and "a20" not in a[0]
