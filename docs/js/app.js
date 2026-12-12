@@ -45,7 +45,21 @@ const rules = () => ({ ...DEFAULT_RULES, ...(state.data?.strategy?.rules || {}) 
 const costs = () => costsFromFile(state.data?.costs);
 const stats = () => state.data?.strategy?.stats || null;
 const signals = () => state.data?.signals || [];
-const quote = (sym) => state.data?.quotes?.[sym];
+// Price history of a stock: the daily file (top-50 + signals) first, else the stock's own analysis file.
+const quote = (sym) => {
+  const q = state.data?.quotes?.[sym];
+  if (q) return q;
+  const d = state.docs[`stocks/${sym}.json`];
+  return d?.bars ? { name: d.name, close: d.close, atr: d.ind?.atr, dates: d.bars.d, closes: d.bars.c } : undefined;
+};
+// Load the analysis files of held stocks that are not in the daily file (once per session each).
+function loadMissingQuotes(syms) {
+  const miss = syms.filter((s) => !quote(s) && !state.docTried?.[s]);
+  if (!miss.length) return;
+  state.docTried = state.docTried || {};
+  miss.forEach((s) => { state.docTried[s] = true; });
+  Promise.all(miss.map((s) => loadDoc(`stocks/${s}.json`))).then(() => state.tab === "mine" && render());
+}
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
 
 // ---------- data ----------
@@ -360,8 +374,10 @@ function viewMine() {
   const mine = load(LS.positions, []);
   const closed = load(LS.closed, []);
   const pre = state.prefill || {};
-  const syms = Object.keys(state.data?.quotes || {}).sort();
-  let html = `<h2>محفظتي (الأسهم اللي اشتريتها فعلًا)</h2>`;
+  if (!state.index && !state.indexErr) loadIndex().then(() => state.tab === "mine" && render());
+  loadMissingQuotes(mine.map((p) => p.symbol));
+  const syms = [...new Set([...Object.keys(state.data?.quotes || {}), ...(state.index?.stocks || []).map((r) => r.s)])].sort();
+  let html = `<h2>محفظتي (الأسهم اللي اشتريتها، والتجارب)</h2>`;
   if (!mine.length) html += `<div class="card muted">مفيش أسهم مسجلة. لما تشتري من ثاندر، سجّل السهم هنا والتطبيق هيقولك تحط الوقف فين كل يوم.</div>`;
   for (const p of mine) {
     const q = quote(p.symbol);
@@ -374,7 +390,8 @@ function viewMine() {
       no_data: `<span class="tag">مفيش بيانات للسهم</span>`,
     }[t.action];
     html += `<div class="card">
-      <div class="row"><span class="sym ltr">${esc(p.symbol)}</span>${act}</div>
+      <div class="row"><span class="sym ltr">${esc(p.symbol)}</span><span>${p.paper ? `<span class="tag">📝 تجربة</span> ` : ""}${act}</span></div>
+      ${p.paper && p.forecast ? `<div class="small muted">التوقع وقت الشراء: ${esc(LEVEL_AR[p.forecast] || p.forecast)}</div>` : ""}
       <dl class="kv">
         <dt>اشتريت</dt><dd><span class="num">${fmt(p.shares, 0)}</span> × ${price(p.buy_price)} في <span class="num">${esc(p.buy_date)}</span></dd>
         <dt>آخر إقفال</dt><dd>${price(t.lastClose)} <span class="muted small num">${esc(t.lastDate || "")}</span></dd>
@@ -416,8 +433,9 @@ function viewMine() {
     const wins = closed.filter((c) => c.pnl > 0).length;
     html += `<h2>صفقاتي المقفولة</h2><div class="card">
       <p>الإجمالي: <span class="${total >= 0 ? "good" : "bad"}">${money(total)}</span> — كسبت في <span class="num">${wins}</span> من <span class="num">${closed.length}</span></p>
+      <p class="small muted">📝 = تجربة (شراء على الورق من صفحة التحليل).</p>
       <div class="scroll"><table><thead><tr><th>السهم</th><th>من</th><th>لحد</th><th class="num">النتيجة</th></tr></thead><tbody>
-      ${closed.slice().reverse().map((c) => `<tr><td class="ltr">${esc(c.symbol)}</td><td class="num">${esc(c.buy_date)}</td><td class="num">${esc(c.sell_date)}</td><td class="num">${pct(c.pnlPct)}</td></tr>`).join("")}
+      ${closed.slice().reverse().map((c) => `<tr><td class="ltr">${esc(c.symbol)}${c.paper ? " 📝" : ""}</td><td class="num">${esc(c.buy_date)}</td><td class="num">${esc(c.sell_date)}</td><td class="num">${pct(c.pnlPct)}</td></tr>`).join("")}
       </tbody></table></div></div>`;
   }
   html += `<div class="card note small">البيانات دي محفوظة على التليفون ده بس.
@@ -464,7 +482,7 @@ function viewPaper() {
   }
   if ((pp.closed || []).length) {
     html += `<h2>آخر الصفقات المقفولة</h2><div class="card scroll"><table><thead><tr><th>السهم</th><th class="num">خروج</th><th>السبب</th><th class="num">%</th></tr></thead><tbody>
-      ${pp.closed.slice().reverse().map((c) => `<tr><td class="ltr">${esc(c.symbol)}</td><td class="num">${esc(c.exit_date)}</td><td>${esc(reasonAr(c.reason))}</td><td class="num">${pct(c.ret_pct)}</td></tr>`).join("")}
+      ${pp.closed.slice().reverse().map((c) => `<tr><td class="ltr">${esc(c.symbol)}${c.paper ? " 📝" : ""}</td><td class="num">${esc(c.exit_date)}</td><td>${esc(reasonAr(c.reason))}</td><td class="num">${pct(c.ret_pct)}</td></tr>`).join("")}
       </tbody></table></div>`;
   }
   html += isG6
@@ -630,7 +648,7 @@ function quickCard(d) {
     html += `<p class="small muted">التطبيق بيحلل الأرقام، وبعدين بيسأل ${who.length ? who.join(" و ") : "الـ AI"}، ويطلعلك نتيجة واحدة.</p>
       <div class="btns"><button class="btn" data-quick="1">حلّل وقولّي النتيجة</button></div>`;
     if (!who.length) html += `<p class="small">مفيش مفاتيح AI: هتاخد رأي التطبيق بس. <button class="linkbtn" data-tab="settings">حط مفتاح</button></p>`;
-    return html + strategiesBlock(d) + `</div>`;
+    return html + paperBuyBox(d) + strategiesBlock(d) + `</div>`;
   }
   if (q.busy) {
     return html + `<ul class="checks small">${q.steps.map((x) => `<li class="${x.done ? "ok" : ""}"><span aria-hidden="true">${x.done ? "✓" : "…"}</span> ${esc(x.text)}</li>`).join("")}</ul>
@@ -650,6 +668,7 @@ function quickCard(d) {
     html += `<details class="small"><summary>رأي ${esc(v.who)} بالتفصيل</summary><div class="msg assistant">${mdLite(v.text)}</div>
       ${v.sources?.length ? `<ol class="src">${v.sources.slice(0, 8).map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ol>` : ""}</details>`;
   }
+  html += paperBuyBox(d, r.level);
   html += strategiesBlock(d);
   html += `<p class="small muted">⚠️ احتمالات مش وعود. الأرقام من التاريخ (نص الحالات بتقع جوه المدى ده، واتأكدنا من ده على 2022–2026)، بس التاريخ لوحده مبيعرفش السهم هيطلع ولا ينزل، فالاتجاه من رأي الـ AI وإشارات الاستراتيجيات. قبل المصاريف (حوالي 1% رايح جاي).
     الحكم ده اتسجّل في <button class="linkbtn" data-tab="track">متابعة التوقعات</button> عشان نعرف بعدين كان صح ولا لأ.</p>
@@ -672,6 +691,26 @@ function strategiesBlock(d) {
       ${r.mine ? `<div class="small muted">على السهم ده بالذات: ${r.mine.n} صفقة، كسبت ${fmt(r.mine.win, 0)}% منها، ومتوسطها ${n(r.mine.avg)}.</div>` : ""}
     </div>`).join("")}
     ${b ? `<p class="small muted">للمقارنة: لو اشتريت أي سهم سايل في أي يوم ومسكته شهر: بيكسب ${fmt(b.win, 0)}% من المرات، ومتوسط الصفقة ${n(b.avg, 2)}. "ليها ميزة" = متوسطها أعلى من كده بنقطة على الأقل في 2016–2021 وفي 2022–2026 كل واحدة لوحدها.</p>` : ""}`;
+}
+
+// Paper buy: add the stock to محفظتي at the last close, to see later how our forecast did.
+function paperBuyBox(d, level = null) {
+  const held = load(LS.positions, []).some((p) => p.paper && p.symbol === d.symbol);
+  return `<div class="row" style="gap:8px;margin:10px 0">
+    <input id="paper-n" inputmode="numeric" value="100" style="max-width:90px" aria-label="عدد الأسهم">
+    <button class="btn" data-paperbuy="${esc(level || "")}">📝 اشتري تجربة</button></div>
+    <p class="small muted">${held ? `<b class="good">✓ اتسجل في <button class="linkbtn" data-tab="mine">محفظتي</button> كتجربة.</b> ` : ""}بيتسجل في محفظتي بسعر آخر إقفال ${price(d.close)} (تجربة على الورق، مش شراء حقيقي).</p>`;
+}
+
+function paperBuy(level) {
+  const d = state.docs[`stocks/${state.sym}.json`];
+  const n = parseFloat(($("#paper-n")?.value || "").replace(/,/g, ""));
+  if (!d || !(n > 0)) return window.alert("اكتب عدد الأسهم.");
+  const all = load(LS.positions, []);
+  all.push({ id: Date.now().toString(36), symbol: d.symbol, buy_date: d.date, buy_price: d.close, shares: n,
+    atr_at_buy: d.ind?.atr ?? null, paper: true, forecast: level || null });
+  save(LS.positions, all);
+  render();
 }
 
 async function runQuick() {
@@ -1320,6 +1359,7 @@ document.addEventListener("click", (e) => {
   if (t.dataset.ai) return runAi(t.dataset.ai);
   if (t.dataset.quick) return runQuick();
   if (t.dataset.full) { state.full = true; return render(); }
+  if (t.dataset.paperbuy !== undefined) return paperBuy(t.dataset.paperbuy);
   if (t.dataset.search) return runSearch(t.dataset.search);
   if (t.dataset.events) return runEvents(t.dataset.events);
   if (t.dataset.lesson !== undefined) { state.lesson = t.dataset.lesson || null; state.tab = "learn"; render(); return window.scrollTo(0, 0); }

@@ -1,6 +1,6 @@
 // Service worker: the app works offline with the last files it saw.
 // Network first, so a new version shows up on the next open with internet.
-const CACHE = "porsa-v14";
+const CACHE = "porsa-v15";
 const SHELL = ["./", "index.html", "css/style.css", "js/app.js", "js/calc.js", "js/charts.js", "js/explain.js", "js/ai.js", "js/news.js", "js/groq.js", "js/tracker.js", "js/quick.js", "js/version.js", "js/learn.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "data/sample.json"];
 
