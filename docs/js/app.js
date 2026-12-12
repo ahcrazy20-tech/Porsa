@@ -9,7 +9,8 @@ import {
   SCORE_LABELS, rsiText, trendText, macdText, volumeText, atrText, rrText, f5Checklist, rangeText, aiContext, AI_SYSTEM,
   AI_SEARCH_SYSTEM, searchQuestion, marketText, regimeAr, rsText } from "./explain.js";
 import { fetchNews, fetchEvents, canFetchNews } from "./news.js";
-import { testGroq } from "./groq.js";
+import { testGroq, groqResearch } from "./groq.js";
+import { QUICK_SYSTEM, GROQ_QUICK_SYSTEM, quickQuestion, combine, LEVEL_AR, appVote, quickNumbers, QUICK_H } from "./quick.js";
 import { parseVerdict, loadTrack, saveTrack, addPrediction, summarize, HORIZONS, NEUTRAL_BAND, confBucket } from "./tracker.js";
 import { PROVIDERS, loadAi, saveAi, aiReady, modelOf, listModels, askAi, askAiWithSearch, testGeminiSearch, withTimeout, canSearch, mdLite } from "./ai.js";
 import { LESSONS, GLOSSARY, PATTERN_INFO, candleSvg } from "./learn.js";
@@ -25,6 +26,7 @@ const state = {
   data: null, source: null, tab: "today", simCapital: null, prefill: null,
   upd: null, aiSearch: {}, lesson: null, glossQ: "",
   index: null, indexErr: false, docs: {}, sym: null, docErr: null, goldErr: false, q: "",
+  quick: {}, full: false,
   range: 130, candles: true, goldView: "usd", ai: {}, modelList: {}, aiMsg: null, update: null,
 };
 const isNative = () => !!window.Capacitor?.isNativePlatform?.();
@@ -561,6 +563,7 @@ async function loadDoc(path) {
 
 async function openStock(sym) {
   state.sym = sym;
+  state.full = false;
   state.tab = "stock";
   render();
   window.scrollTo(0, 0);
@@ -611,6 +614,88 @@ function patternsCard(doc) {
       <div class="small">${patStatLine(c)}</div></div>`).join("")
       : `<p class="muted small">مفيش أنماط واضحة في آخر 20 يوم.</p>`}
     <p class="small muted">⚠️ لوحدها الأنماط مبتفرقش كتير عن أي يوم عادي في بياناتنا، وسعر الفتح عندنا تقريبي. <button class="linkbtn" data-lesson="patterns">اعرف أكتر</button></p></div>`;
+}
+
+// ---------- quick forecast: one plain answer ----------
+const LEVEL_CLS = { up: "good", lean_up: "good", flat: "", lean_down: "bad", down: "bad" };
+const LEVEL_ICON = { up: "⬆️", lean_up: "↗️", flat: "↔️", lean_down: "↘️", down: "⬇️" };
+
+function quickCard(d) {
+  const key = `${d.symbol}:${d.date}`;
+  const q = state.quick[key] || {};
+  const cfg = loadAi();
+  let html = `<div class="card quick" id="quick-box"><h3>⚡ التوقع النهائي</h3>`;
+  if (!q.res && !q.busy) {
+    const who = [aiReady(cfg) ? PROVIDERS[cfg.provider].name.split(" ").pop() : null, cfg.keys?.groq ? "Groq" : null].filter(Boolean);
+    html += `<p class="small muted">التطبيق بيحلل الأرقام، وبعدين بيسأل ${who.length ? who.join(" و ") : "الـ AI"}، ويطلعلك نتيجة واحدة.</p>
+      <div class="btns"><button class="btn" data-quick="1">حلّل وقولّي النتيجة</button></div>`;
+    if (!who.length) html += `<p class="small">مفيش مفاتيح AI: هتاخد رأي التطبيق بس. <button class="linkbtn" data-tab="settings">حط مفتاح</button></p>`;
+    return html + `</div>`;
+  }
+  if (q.busy) {
+    return html + `<ul class="checks small">${q.steps.map((x) => `<li class="${x.done ? "ok" : ""}"><span aria-hidden="true">${x.done ? "✓" : "…"}</span> ${esc(x.text)}</li>`).join("")}</ul>
+      <p class="small muted">ممكن ياخد دقيقة أو اتنين.</p></div>`;
+  }
+  const r = q.res, n = quickNumbers(d.fc, r.level);
+  html += `<div class="verdict ${LEVEL_CLS[r.level]}">${LEVEL_ICON[r.level]} ${esc(LEVEL_AR[r.level])}</div>`;
+  if (n) {
+    const nums = (t) => esc(t).replace(/([+-]?\d+(?:\.\d+)?%)/g, '<span class="num">$1</span>');
+    html += `<p class="big2">${nums(n.main)}</p>
+      <p>${nums(n.risk)}</p>
+      <p class="small">في حالات شبه دي في الماضي (${fmt(n.s.n, 0)} حالة)، السهم كان أعلى بعد ${QUICK_H} أيام في <b>${fmt(n.upPct, 0)}%</b> من المرات.</p>`;
+  } else html += `<p class="small muted">مفيش تاريخ كفاية للسهم ده عشان أحسب الأرقام.</p>`;
+  html += `<dl class="kv1 small">${r.votes.map((v) => `<dt>${esc(v.who)}</dt><dd>${v.err ? `<span class="muted">${esc(v.err)}</span>`
+    : `${DIR_AR[v.dir] || "—"}${v.conf != null ? `، ثقة ${v.conf}%` : ""}${v.why ? ` · ${esc(v.why)}` : ""}`}</dd>`).join("")}</dl>`;
+  for (const v of r.votes.filter((x) => x.text)) {
+    html += `<details class="small"><summary>رأي ${esc(v.who)} بالتفصيل</summary><div class="msg assistant">${mdLite(v.text)}</div>
+      ${v.sources?.length ? `<ol class="src">${v.sources.slice(0, 8).map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></li>`).join("")}</ol>` : ""}</details>`;
+  }
+  html += `<p class="small muted">⚠️ احتمالات مش وعود. الأرقام من التاريخ (نص الحالات بتقع جوه المدى ده، واتأكدنا من ده على 2022–2026)، بس التاريخ لوحده مبيعرفش السهم هيطلع ولا ينزل، فالاتجاه من رأي الـ AI وإشارة F5. قبل المصاريف (حوالي 1% رايح جاي).
+    الحكم ده اتسجّل في <button class="linkbtn" data-tab="track">متابعة التوقعات</button> عشان نعرف بعدين كان صح ولا لأ.</p>
+    <div class="btns"><button class="btn ghost" data-quick="1">حلّل تاني</button></div></div>`;
+  return html;
+}
+
+async function runQuick() {
+  const d = state.docs[`stocks/${state.sym}.json`];
+  if (!d) return;
+  const key = `${d.symbol}:${d.date}`;
+  const cfg = loadAi();
+  const steps = [{ text: "التطبيق بيحلل الأرقام", done: true }];
+  const q = (state.quick[key] = { busy: true, steps });
+  const step = (text) => { const s = { text, done: false }; steps.push(s); render(); return s; };
+  const votes = [appVote(d)];
+  const question = quickQuestion(d);
+  const jobs = [];
+  if (aiReady(cfg)) {
+    const name = PROVIDERS[cfg.provider].name.split(" ").pop();
+    const s = step(`${name} بيدوّر ويحلل`);
+    const noGroq = { ...cfg, keys: { ...cfg.keys, groq: "" } };   // Groq gives its own opinion below
+    const call = cfg.provider === "openai"
+      ? askAi(QUICK_SYSTEM, [{ role: "user", text: question }], cfg).then((text) => ({ text, sources: [] }))
+      : askAiWithSearch(QUICK_SYSTEM, question, noGroq, async () => fetchNews("stock", d, 12, await arabicName(d)));
+    jobs.push(withTimeout(call, 150000, name).then((res) => ({ who: name, res }), (e) => ({ who: name, err: e }))
+      .finally(() => { s.done = true; render(); }));
+  }
+  if (cfg.keys?.groq) {
+    const s = step("Groq بيدوّر في النت ويحلل");
+    jobs.push(withTimeout(groqResearch(cfg.keys.groq, question, GROQ_QUICK_SYSTEM), 120000, "Groq")
+      .then((g) => ({ who: "Groq", res: { text: g.notes, sources: g.sources } }), (e) => ({ who: "Groq", err: e }))
+      .finally(() => { s.done = true; render(); }));
+  }
+  for (const j of await Promise.all(jobs)) {
+    if (j.err) { votes.push({ who: j.who, err: `مردّش (${String(j.err.message || j.err).slice(0, 80)})` }); continue; }
+    const v = parseVerdict(j.res.text);
+    votes.push({ who: j.who, dir: v.dir, conf: v.conf, text: v.text, sources: j.res.sources || [] });
+  }
+  const c = combine(votes);
+  q.res = { level: c.level, votes };
+  q.busy = false;
+  const dir = c.score > 0 ? "positive" : c.score < 0 ? "negative" : "neutral";
+  saveTrack(addPrediction(loadTrack(), { kind: "quick", sym: d.symbol, date: d.date, price: d.close, dir,
+    conf: null, model: "الحكم النهائي", via: votes.filter((v) => v.dir).map((v) => v.who).join("+") }));
+  render();
+  document.getElementById("quick-box")?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
 // ---------- tab: analyse any stock ----------
@@ -676,6 +761,11 @@ function viewStockDetail() {
     <div class="muted small ltr" style="text-align:right">${esc(d.name || "")}</div>
     <div class="muted small">إقفال <span class="num">${esc(d.date)}</span>${d.excluded ? ` · <span class="tag">${esc(exclAr(d.excluded))}</span>` : ""}</div>
     ${chgLine(d.chg)}</div>
+  ${quickCard(d)}`;
+  if (!state.full) {
+    return html + `<div class="btns"><button class="btn ghost" data-full="1">عرض التحليل الكامل (شارت، مؤشرات، F5، AI)</button></div>`;
+  }
+  html += `<h2>التحليل الكامل</h2>
   <div class="card">${rangeButtons()}${priceChart(d.bars, { n: state.range, levels, candles: state.candles, pats: d.pat, patInfo: patInfo() })}${rsiChart(d.bars, state.range)}
     <p class="small muted">الخطوط المتقطعة: دعم ومقاومة (قمم وقيعان قريبة)، وهدف ووقف حسب قواعد الـ score. اضغط على الشارت تشوف أي يوم.</p></div>`;
 
@@ -1210,6 +1300,8 @@ document.addEventListener("click", (e) => {
   if (t.dataset.candles) { state.candles = t.dataset.candles === "1"; return render(); }
   if (t.dataset.gview) { state.goldView = t.dataset.gview; return render(); }
   if (t.dataset.ai) return runAi(t.dataset.ai);
+  if (t.dataset.quick) return runQuick();
+  if (t.dataset.full) { state.full = true; return render(); }
   if (t.dataset.search) return runSearch(t.dataset.search);
   if (t.dataset.events) return runEvents(t.dataset.events);
   if (t.dataset.lesson !== undefined) { state.lesson = t.dataset.lesson || null; state.tab = "learn"; render(); return window.scrollTo(0, 0); }

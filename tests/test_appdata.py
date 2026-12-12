@@ -125,3 +125,25 @@ def test_market_block_and_relative_strength(tmp_path):
     s = json.loads((out / "stocks" / "S0.json").read_text())
     assert 0 <= s["rs"]["pctile"] <= 100 and s["rs"]["days"] == 60
     assert all(r["rs"] is not None for r in idx["stocks"])
+
+
+def test_forecast_lookup_and_stock_file(tmp_path, monkeypatch):
+    from porsa.live import forecast
+    from porsa.research import panel
+    conn = _db(tmp_path, n_stocks=4, n=700)
+    storage.save_benchmark(conn, "EGX30", _bars(700, start=10000, seed=11).drop(columns="volume"), "test")
+    monkeypatch.setattr(forecast, "MIN_N", 30)
+    p = panel.build(conn)
+    egx = panel.benchmark_series(conn, "EGX30", p.dates)
+    df = forecast.long_table(p, egx)
+    assert len(df) and set(df["trend"]) <= {"up", "down", "mixed"}
+    # no look-ahead in labels: the last day has a label but no 20-day outcome
+    last = df.xs(p.dates[-1], level="date")
+    assert last["r20"].isna().all() and last["trend"].notna().all()
+    cur = forecast.current(p, egx, df)
+    st = cur["S0"]["stats"]
+    assert st and st["10"]["p25"] <= st["10"]["median"] <= st["10"]["p75"] and st["10"]["dip_median"] <= 0
+    out = tmp_path / "app"
+    appdata.build(conn, out)
+    s = json.loads((out / "stocks" / "S0.json").read_text())
+    assert "fc" in s
