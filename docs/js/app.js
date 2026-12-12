@@ -1196,12 +1196,58 @@ function viewLesson(id) {
 }
 
 // ---------- tab: more ----------
+// ---------- live record of the program's forecasts (docs/data/forecast_log.json, daily job) ----------
+const FLOG_URL = "https://raw.githubusercontent.com/ahcrazy20-tech/Porsa/main/docs/data/forecast_log.json";
+async function loadFlog() {
+  for (const u of [`${FLOG_URL}?t=${Date.now()}`, "data/forecast_log.json"]) {
+    try { state.flog = await fetchJson(u); break; } catch { /* next */ }
+  }
+  state.flogErr = !state.flog;
+  if (state.tab === "flog") render();
+}
+function viewFlog() {
+  const L = state.flog;
+  let html = `<h2>سجل توقعات البرنامج</h2>
+  <div class="card small">كل يوم تداول البرنامج بيسجّل <b>مدى ~70%</b> لكل سهم سايل، و<b>أعلى 10 أسهم في السكور</b>.
+    بعد 5 و10 و20 يوم تداول بيقارن بسعر الإقفال الحقيقي. ده تسجيل حي من غير أي تعديل بعد ما نعرف النتيجة.</div>`;
+  if (!L) return html + (state.flogErr ? `<div class="card">لسه مفيش سجل (بيبدأ من أول يوم تداول بعد التحديث).</div>` : `<div class="card muted">بيحمّل…</div>`);
+  const T = L.totals || {};
+  html += `<h3>المدى (~70%): السعر وقع جوه كام مرة؟</h3><div class="card"><dl class="kv">` +
+    ["5", "10", "20"].map((h) => {
+      const t = T[h] || {};
+      return `<dt>بعد <span class="num">${h}</span> يوم</dt><dd>${t.n ? `جوه <span class="num" dir="ltr">${fmt(100 * t.inside / t.n, 0)}%</span> · فوقه <span class="num" dir="ltr">${fmt(100 * t.above / t.n, 0)}%</span> · تحته <span class="num" dir="ltr">${fmt(100 * t.below / t.n, 0)}%</span> <span class="muted">(${t.n} توقع)</span>` : `<span class="muted">مستني أول نتايج</span>`}</dd>`;
+    }).join("") + `</dl><p class="small muted">لو المدى أمين، المفروض حوالي 70–75% جوه. محتاج كام أسبوع قبل ما الرقم يبقى ليه معنى.</p></div>`;
+  const top = L.top10 || [];
+  const dates = [...new Set(top.map((e) => e.date))].sort().reverse();
+  // top 10 vs every stock, per horizon (only matured days)
+  const cmp = ["5", "10", "20"].map((h) => {
+    const done = top.filter((e) => e[`r${h}`] != null);
+    let n = 0, sum = 0;
+    for (const d of new Set(done.map((e) => e.date))) { const x = L.days?.[d]?.[h]; if (x?.n) { n += x.n; sum += x.sum_ret; } }
+    const avg = done.length ? done.reduce((a, e) => a + e[`r${h}`], 0) / done.length : null;
+    const up = done.length ? 100 * done.filter((e) => e[`r${h}`] > 0).length / done.length : null;
+    return `<dt>بعد <span class="num">${h}</span> يوم</dt><dd>${avg == null ? `<span class="muted">مستني</span>` : `أعلى 10: متوسط ${pct(avg)} · طلع <span class="num" dir="ltr">${fmt(up, 0)}%</span> · كل الأسهم: ${pct(n ? sum / n : null)} <span class="muted">(${done.length} سهم)</span>`}</dd>`;
+  }).join("");
+  html += `<h3>أعلى 10 في السكور (مش مختبرة)</h3><div class="card"><dl class="kv">${cmp}</dl>
+    <p class="small muted">⚠️ الـ score لوحده خسر في الاختبار القديم بعد المصاريف. القايمة دي للمتابعة بس: لو فضلت أحسن من متوسط كل الأسهم شهور، يبقى فيها حاجة. قبل المصاريف (حوالي 1.3% رايح جاي).</p></div>`;
+  for (const d of dates.slice(0, 15)) {
+    const rows = top.filter((e) => e.date === d).sort((a, b) => a.rank - b.rank);
+    html += `<div class="card small"><div class="row"><b>يوم <span class="num">${esc(d)}</span></b></div><table><tr><th>السهم</th><th>سكور</th><th>إقفال</th><th>5 يوم</th><th>20 يوم</th></tr>` +
+      rows.map((e) => {
+        const cell = (h) => e[`r${h}`] == null ? `<span class="muted">…</span>` : `${pct(e[`r${h}`])} ${e[`in${h}`] ? "✓" : "✗"}`;
+        return `<tr><td class="ltr"><button class="btn ghost" style="padding:2px 6px;min-height:0" data-open="${esc(e.sym)}">${esc(e.sym)}</button></td><td class="num">${fmt(e.score, 0)}</td><td>${price(e.c)}</td><td>${cell(5)}</td><td>${cell(20)}</td></tr>`;
+      }).join("") + `</table></div>`;
+  }
+  return html + `<div class="card note small">✓ = الإقفال وقع جوه المدى المتوقع، ✗ = برّاه.</div>`;
+}
+
 function viewMore() {
   const item = (tab, icon, title, sub) => `<button class="lrow big" data-tab="${tab}"><span class="ti">${icon}</span><span><b>${title}</b><br><span class="small muted">${sub}</span></span></button>`;
   return `<h2>المزيد</h2><div class="list">
     ${item("compare", "⚖️", "مقارنة الاستراتيجيات", "5 استراتيجيات جنب بعض بأرقام واقعية")}
     ${item("sim", "🧮", "المحاكي", "لو حطيت فلوس في إشارات النهارده")}
     ${item("paper", "📝", "المحافظ الورقية", "F5 من 10 ديسمبر و G6 من 11 ديسمبر، جنب بعض")}
+    ${item("flog", "📒", "سجل توقعات البرنامج", "المدى وأعلى 10 كل يوم، ومقارنتهم بالإقفال الحقيقي")}
     ${item("track", "🎯", "متابعة توقعات الـ AI", "الـ AI بيصيب كام مرة؟ بالأرقام بعد 5 و20 يوم")}
     ${item("settings", "⚙️", "الإعدادات والتحديث", "مفتاح الـ AI، وتحديث التطبيق من جوه")}
     ${item("help", "❓", "إزاي أستخدمه", "خطوات ثاندر وتثبيت التطبيق")}
@@ -1335,8 +1381,8 @@ function viewHelp() {
 
 // ---------- render + events ----------
 const VIEWS = { today: viewToday, stock: viewStock, gold: viewGold, learn: viewLearn, mine: viewMine, more: viewMore,
-  sim: viewSim, paper: viewPaper, settings: viewSettings, help: viewHelp, compare: viewCompare, track: viewTrack };
-const NAV_OF = { track: "more", sim: "more", paper: "more", settings: "more", help: "more", compare: "today" };
+  sim: viewSim, paper: viewPaper, settings: viewSettings, help: viewHelp, compare: viewCompare, track: viewTrack, flog: viewFlog };
+const NAV_OF = { flog: "more", track: "more", sim: "more", paper: "more", settings: "more", help: "more", compare: "today" };
 
 function render() {
   const nav = NAV_OF[state.tab] || state.tab;
@@ -1354,6 +1400,7 @@ function go(tab) {
   window.scrollTo(0, 0);
   if (tab === "stock" && !state.index) loadIndex().then(() => state.tab === "stock" && render());
   if (tab === "compare" && !state.docs["strategies.json"]) loadCompare();
+  if (tab === "flog" && !state.flog) loadFlog();
   if ((tab === "stock" || tab === "gold" || tab === "learn") && !state.docs["patterns.json"]) loadPatterns();
   if (tab === "gold" && !state.docs["gold.json"]) {
     loadIndex().then(() => loadDoc("gold.json")).then((g) => { if (!g) state.goldErr = true; if (state.tab === "gold") render(); });
