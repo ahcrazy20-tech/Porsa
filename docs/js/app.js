@@ -585,6 +585,7 @@ async function openStock(sym) {
   state.tab = "stock";
   render();
   window.scrollTo(0, 0);
+  loadStockHist(sym);
   const d = await loadDoc(`stocks/${sym}.json`);
   if (!d) state.docErr = sym;
   if (state.sym === sym) render();
@@ -849,6 +850,40 @@ function tradeCheckCard(d) {
   return html + `</div>`;
 }
 
+// Day by day record of our range for this stock (docs/data/flog/SYM.json, written by the daily job).
+const SHIST_URL = "https://raw.githubusercontent.com/ahcrazy20-tech/Porsa/main/docs/data/flog/";
+async function loadStockHist(sym) {
+  state.shist = state.shist || {};
+  if (state.shist[sym]) return;
+  state.shist[sym] = { busy: true };
+  let doc = null;
+  for (const u of [`${SHIST_URL}${encodeURIComponent(sym)}.json?t=${Date.now()}`, `data/flog/${encodeURIComponent(sym)}.json`]) {
+    try { doc = await fetchJson(u); break; } catch { /* next */ }
+  }
+  state.shist[sym] = { doc };
+  if (state.tab === "stock" && state.sym === sym) render();
+}
+function stockHistCard(d) {
+  const st = state.shist?.[d.symbol];
+  let html = `<div class="card"><h3>📒 سجل توقعاتنا للسهم ده</h3>`;
+  if (!st || st.busy) return html + `<p class="small muted">بيحمّل…</p></div>`;
+  const days = (st.doc?.days || []).slice().reverse();
+  if (!days.length) return html + `<p class="small muted">لسه مفيش سجل للسهم ده. البرنامج بيسجّل المدى كل يوم تداول من بعد التحديث، وبعد 5 و20 يوم بيكتب الإقفال الحقيقي جنبه.</p></div>`;
+  const sum = (k) => { const x = days.filter((e) => e[`w${k}`]); return x.length ? `${x.filter((e) => e[`w${k}`] === "inside").length} من ${x.length}` : "مستني"; };
+  const cell = (e, k) => {
+    const r = e.rng?.[k];
+    const rr = r ? `<span class="muted num" dir="ltr">${fmt(r[0], 2)}–${fmt(r[1], 2)}</span>` : "—";
+    if (!e[`w${k}`]) return `${rr}<br><span class="muted">…</span>`;
+    const mark = e[`w${k}`] === "inside" ? "✓" : e[`w${k}`] === "above" ? "⬆️ فوقه" : "⬇️ تحته";
+    return `${rr}<br>${price(e[`a${k}`])} ${mark}`;
+  };
+  html += `<p class="small">المدى وقع صح: بعد 5 أيام <b>${sum("5")}</b> · بعد 20 يوم <b>${sum("20")}</b></p>
+    <table><tr><th>يوم</th><th>إقفاله</th><th>بعد 5 أيام</th><th>بعد 20 يوم</th></tr>` +
+    days.slice(0, 30).map((e) => `<tr><td class="num">${esc(e.d.slice(5))}</td><td>${price(e.c)}</td><td>${cell(e, "5")}</td><td>${cell(e, "20")}</td></tr>`).join("") +
+    `</table><p class="small muted">في كل خانة: المدى المتوقع، وتحته الإقفال الحقيقي بعد المدة. ✓ = وقع جوه المدى. المفروض حوالي 8 من كل 10.</p></div>`;
+  return html;
+}
+
 function viewStockDetail() {
   const sym = state.sym;
   const d = state.docs[`stocks/${sym}.json`];
@@ -868,7 +903,8 @@ function viewStockDetail() {
     ${chgLine(d.chg)}</div>
   ${quickCard(d)}
   ${rangeCastCard(d)}
-  ${tradeCheckCard(d)}`;
+  ${tradeCheckCard(d)}
+  ${stockHistCard(d)}`;
   if (!state.full) {
     return html + `<div class="btns"><button class="btn ghost" data-full="1">عرض التحليل الكامل (شارت، مؤشرات، F5، AI)</button></div>`;
   }
