@@ -801,7 +801,7 @@ function scanner(idx) {
     <div class="list">${oversold.map(stockRow).join("")}</div></div>` : ""}`;
 }
 
-// Expected range with ~70% confidence (porsa/live/rangecast.py, tested in research round 5).
+// Expected range with ~80% confidence (rolling-calibrated, research round 6) (porsa/live/rangecast.py, tested in research round 5).
 function rangeCastCard(d) {
   const r = d.rng?.h;
   if (!r) return "";
@@ -810,9 +810,9 @@ function rangeCastCard(d) {
     return `<dt>خلال <span class="num">${h}</span> يوم تداول</dt><dd>بين ${price(x.lo)} ${pct(x.lo_pct)} و ${price(x.hi)} ${pct(x.hi_pct)}</dd>`;
   }).join("");
   const m = r["20"]?.inside_pct ?? r["10"]?.inside_pct;
-  return `<div class="card"><div class="row"><span>المدى المتوقع للسعر</span><span class="tag">ثقة ~70%</span></div>
+  return `<div class="card"><div class="row"><span>المدى المتوقع للسعر</span><span class="tag">ثقة ~80%</span></div>
     <dl class="kv" style="margin-top:8px">${rows}</dl>
-    <p class="small muted">في الاختبار على 2022–2026 (سنين النموذج مشافهاش)، السعر الحقيقي وقع جوه المدى ده في <span class="num">${fmt(m, 0)}%</span> من المرات. ده مدى الحركة، مش توقع طالع ولا نازل: توقع الاتجاه اتجرب وطلع زي رمي العملة (حوالي 50%).</p></div>`;
+    <p class="small muted">المدى بيتظبط كل يوم على غلطه في آخر 60 يوم. في الاختبار على 2022–2026 (سنين النموذج مشافهاش)، السعر الحقيقي وقع جوه المدى ده في <span class="num">${fmt(m, 0)}%</span> من المرات. ده مدى الحركة، مش توقع طالع ولا نازل: توقع الاتجاه اتجرب وطلع زي رمي العملة (حوالي 50%).</p></div>`;
 }
 
 function viewStockDetail() {
@@ -1208,15 +1208,15 @@ async function loadFlog() {
 function viewFlog() {
   const L = state.flog;
   let html = `<h2>سجل توقعات البرنامج</h2>
-  <div class="card small">كل يوم تداول البرنامج بيسجّل <b>مدى ~70%</b> لكل سهم سايل، و<b>أعلى 10 أسهم في السكور</b>.
+  <div class="card small">كل يوم تداول البرنامج بيسجّل <b>مدى ~80%</b> لكل سهم سايل، و<b>أعلى 10 أسهم في السكور</b>.
     بعد 5 و10 و20 يوم تداول بيقارن بسعر الإقفال الحقيقي. ده تسجيل حي من غير أي تعديل بعد ما نعرف النتيجة.</div>`;
   if (!L) return html + (state.flogErr ? `<div class="card">لسه مفيش سجل (بيبدأ من أول يوم تداول بعد التحديث).</div>` : `<div class="card muted">بيحمّل…</div>`);
   const T = L.totals || {};
-  html += `<h3>المدى (~70%): السعر وقع جوه كام مرة؟</h3><div class="card"><dl class="kv">` +
+  html += `<h3>المدى (~80%): السعر وقع جوه كام مرة؟</h3><div class="card"><dl class="kv">` +
     ["5", "10", "20"].map((h) => {
       const t = T[h] || {};
       return `<dt>بعد <span class="num">${h}</span> يوم</dt><dd>${t.n ? `جوه <span class="num" dir="ltr">${fmt(100 * t.inside / t.n, 0)}%</span> · فوقه <span class="num" dir="ltr">${fmt(100 * t.above / t.n, 0)}%</span> · تحته <span class="num" dir="ltr">${fmt(100 * t.below / t.n, 0)}%</span> <span class="muted">(${t.n} توقع)</span>` : `<span class="muted">مستني أول نتايج</span>`}</dd>`;
-    }).join("") + `</dl><p class="small muted">لو المدى أمين، المفروض حوالي 70–75% جوه. محتاج كام أسبوع قبل ما الرقم يبقى ليه معنى.</p></div>`;
+    }).join("") + `</dl><p class="small muted">لو المدى أمين، المفروض حوالي 80% جوه. محتاج كام أسبوع قبل ما الرقم يبقى ليه معنى.</p></div>`;
   const top = L.top10 || [];
   const dates = [...new Set(top.map((e) => e.date))].sort().reverse();
   // top 10 vs every stock, per horizon (only matured days)

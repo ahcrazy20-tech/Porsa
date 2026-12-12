@@ -1,7 +1,7 @@
 """Live record of the program's forecasts, scored against real closes.
 
 Every trading day (daily job):
-1. The ~70% range (rangecast) of every liquid stock is saved as "pending".
+1. The ~80% range (rangecast, rolling-calibrated) of every liquid stock is saved as "pending".
    After 5 / 10 / 20 trading days the real close is compared with the range:
    inside, below or above. Totals per horizon and per day go to the log.
 2. The 10 stocks with the highest phase 2 score (not excluded) are saved as
