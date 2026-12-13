@@ -3,9 +3,9 @@
  "strategy": "F5_mmf",
  "start_date": "2026-12-10",
  "start_equity": 100000.0,
- "last_date": "2026-12-10",
- "cash": 100000.0,
- "equity": 100000.0,
+ "last_date": "2026-12-13",
+ "cash": 100139.72602739726,
+ "equity": 100139.72602739726,
  "positions": [],
  "pending_buys": [],
  "closed": [],
@@ -15,7 +15,20 @@
    "equity": 100000.0,
    "cash": 100000.0,
    "invested": 0.0
+  },
+  {
+   "date": "2026-12-13",
+   "equity": 100139.72602739726,
+   "cash": 100139.72602739726,
+   "invested": 0.0
   }
  ],
- "log": []
+ "log": [
+  {
+   "date": "2026-12-13",
+   "bought": [],
+   "sold": [],
+   "skipped": []
+  }
+ ]
 }
