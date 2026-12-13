@@ -7,6 +7,8 @@ Every trading day (daily job):
 2. The 10 stocks with the highest phase 2 score (not excluded) are saved as
    the "top 10 watchlist". The score had NO edge in the backtest, so this list
    is UNTESTED; it is recorded to see, live, whether it beats the average stock.
+   Each row also keeps the previous close (pc), the day's move (chg), the range
+   model's middle move (mid, a lean only) and, a day later, the next day's move (r1).
 
 Files:
     data/paper/forecast_pending.json  ranges waiting for their outcome (state)
@@ -94,8 +96,18 @@ def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = 
             keep.append(row)
     pending = keep
 
-    # top 10 outcomes
+    # top 10 outcomes (+ the next day's move, and the day's own move for old rows)
     for e in log["top10"]:
+        i = pos.get(e["date"])
+        if "pc" not in e and i is not None and i >= 1 and e["sym"] in cf.columns:
+            pc = cf[e["sym"]].iat[i - 1]
+            if np.isfinite(pc) and pc > 0:
+                e["pc"] = _r(float(pc), 3)
+                e["chg"] = _r((e["c"] / float(pc) - 1) * 100)
+        if e.get("r1") is None:
+            a = actual(e["sym"], e["date"], 1)
+            if a is not None:
+                e["r1"] = _r((a / e["c"] - 1) * 100)
         for h in HORIZONS:
             k = str(h)
             if e.get(f"r{k}") is not None:
@@ -123,10 +135,17 @@ def update(p, rng: dict, scores, pending_path: Path = PENDING, log_path: Path = 
             ok = ok[ok["symbol"].isin(list(rng))].sort_values("score", ascending=False).head(TOP_N)
             for rank, row in enumerate(ok.itertuples(), 1):
                 r = rng[row.symbol]
-                log["top10"].append({"date": today, "rank": rank, "sym": row.symbol,
-                                     "score": _r(row.score, 0), "signal": row.signal or "",
-                                     "c": _r(float(p.close[row.symbol].iat[-1]), 3),
-                                     "rng": {k: [v["lo"], v["hi"]] for k, v in r["h"].items()}})
+                c = float(p.close[row.symbol].iat[-1])
+                e = {"date": today, "rank": rank, "sym": row.symbol,
+                     "score": _r(row.score, 0), "signal": row.signal or "", "c": _r(c, 3),
+                     "rng": {k: [v["lo"], v["hi"]] for k, v in r["h"].items()},
+                     # the range model's middle (50%) move per horizon. Its up/down call was
+                     # ~50% right out of sample (rangecast docstring): a lean, not a prediction.
+                     "mid": {k: v.get("mid_pct") for k, v in r["h"].items()}}
+                pc = float(cf[row.symbol].iat[-2]) if n_dates >= 2 else float("nan")
+                if np.isfinite(pc) and pc > 0:
+                    e["pc"], e["chg"] = _r(pc, 3), _r((c / pc - 1) * 100)
+                log["top10"].append(e)
         log["last_logged"] = today
     days_kept = sorted({e["date"] for e in log["top10"]})[-KEEP_TOP_DAYS:]
     log["top10"] = [e for e in log["top10"] if e["date"] in set(days_kept)]

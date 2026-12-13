@@ -1299,17 +1299,42 @@ function viewFlog() {
     const up = done.length ? 100 * done.filter((e) => e[`r${h}`] > 0).length / done.length : null;
     return `<dt>بعد <span class="num">${h}</span> يوم</dt><dd>${avg == null ? `<span class="muted">مستني</span>` : `أعلى 10: متوسط ${pct(avg)} · طلع <span class="num" dir="ltr">${fmt(up, 0)}%</span> · كل الأسهم: ${pct(n ? sum / n : null)} <span class="muted">(${done.length} سهم)</span>`}</dd>`;
   }).join("");
+  // the range model's middle move (mid["5"]) is only a lean: its up/down call was ~50% right out of sample
+  const lean = (e) => { const m = e.mid?.["5"]; return m == null ? null : m > 0 ? 1 : m < 0 ? -1 : 0; };
+  const leanHit = (key) => {
+    const done = top.filter((e) => lean(e) && e[key] != null && e[key] !== 0);
+    return done.length ? { n: done.length, hit: done.filter((e) => Math.sign(e[key]) === lean(e)).length } : null;
+  };
+  const lh = [["r1", "تاني يوم"], ["r5", "بعد 5 أيام"]].map(([k, t]) => {
+    const x = leanHit(k);
+    return `<dt>${t}</dt><dd>${x ? `اتصدق <span class="num" dir="ltr">${fmt(100 * x.hit / x.n, 0)}%</span> <span class="muted">(${x.n} سهم)</span>` : `<span class="muted">مستني</span>`}</dd>`;
+  }).join("");
   html += `<h3>أعلى 10 في السكور (مش مختبرة)</h3><div class="card"><dl class="kv">${cmp}</dl>
-    <p class="small muted">⚠️ الـ score لوحده خسر في الاختبار القديم بعد المصاريف. القايمة دي للمتابعة بس: لو فضلت أحسن من متوسط كل الأسهم شهور، يبقى فيها حاجة. قبل المصاريف (حوالي 1.3% رايح جاي).</p></div>`;
+    <p class="small muted">⚠️ الـ score لوحده خسر في الاختبار القديم بعد المصاريف. القايمة دي للمتابعة بس: لو فضلت أحسن من متوسط كل الأسهم شهور، يبقى فيها حاجة. قبل المصاريف (حوالي 1.3% رايح جاي).</p></div>
+  <h3>توقع البرنامج (صعود ولا نزول) اتصدق كام مرة؟</h3><div class="card"><dl class="kv">${lh}</dl>
+    <p class="small muted">"المتوقع" = نص المدى لـ 5 أيام: فوق الإقفال يبقى صعود ↑، تحته يبقى نزول ↓. <b>خد بالك</b>: في الاختبار على 2022-2026 الطالع/النازل اتصدق 47-56% بس، يعني زي رمي العملة. بنسجّله هنا عشان تشوف بنفسك.</p></div>`;
+  const arrow = (e) => { const l = lean(e); if (l == null) return `<span class="muted">—</span>`;
+    return `<span class="num ${l > 0 ? "good" : l < 0 ? "bad" : ""}" dir="ltr">${l > 0 ? "↑" : l < 0 ? "↓" : "="} ${fmt(e.mid["5"], 1)}%</span>`; };
+  const mark = (e, key) => { const l = lean(e), r = e[key]; return !l || r == null || r === 0 ? "" : Math.sign(r) === l ? " ✓" : " ✗"; };
   for (const d of dates.slice(0, 15)) {
     const rows = top.filter((e) => e.date === d).sort((a, b) => a.rank - b.rank);
     html += `<div class="card small"><div class="row"><b>يوم <span class="num">${esc(d)}</span></b></div><table><tr><th>السهم</th><th>سكور</th><th>إقفال</th><th>5 يوم</th><th>20 يوم</th></tr>` +
       rows.map((e) => {
         const cell = (h) => e[`r${h}`] == null ? `<span class="muted">…</span>` : `${pct(e[`r${h}`])} ${e[`in${h}`] ? "✓" : "✗"}`;
-        return `<tr><td class="ltr"><button class="btn ghost" style="padding:2px 6px;min-height:0" data-open="${esc(e.sym)}">${esc(e.sym)}</button></td><td class="num">${fmt(e.score, 0)}</td><td>${price(e.c)}</td><td>${cell(5)}</td><td>${cell(20)}</td></tr>`;
+        const bit = (t, v) => `<span class="fl-bit">${t} ${v}</span>`;
+        const r5 = e.rng?.["5"];
+        const sub = [bit("قبلها", e.pc == null ? "—" : price(e.pc)), bit("اليوم", pct(e.chg)),
+          bit("المدى 5 أيام", r5 ? `<span dir="ltr">${price(r5[0])}–${price(r5[1])}</span>` : "—"),
+          bit("المتوقع", arrow(e)),
+          bit("بعدها", e.r1 == null ? `<span class="muted">…</span>` : pct(e.r1) + mark(e, "r1"))].join(" · ") +
+          (e.r5 != null && e.mid?.["5"] != null ? ` · ${bit("بعد 5: الفرق عن المتوقع", `<span class="num" dir="ltr">${e.r5 - e.mid["5"] >= 0 ? "+" : ""}${fmt(e.r5 - e.mid["5"], 1)}</span> نقطة`)}` : "");
+        return `<tr class="flog-main"><td class="ltr"><button class="btn ghost" style="padding:2px 6px;min-height:0" data-open="${esc(e.sym)}">${esc(e.sym)}</button></td><td class="num">${fmt(e.score, 0)}</td><td>${price(e.c)}</td><td>${cell(5)}</td><td>${cell(20)}</td></tr>
+          <tr><td colspan="5" class="muted flog-sub">${sub}</td></tr>`;
       }).join("") + `</table></div>`;
   }
-  return html + `<div class="card note small">✓ = الإقفال وقع جوه المدى المتوقع، ✗ = برّاه.</div>`;
+  return html + `<div class="card note small">في عمود 5 يوم و20 يوم: ✓ = الإقفال وقع جوه المدى المتوقع، ✗ = برّاه.<br>
+    في السطر الصغير: "قبلها" = إقفال يوم التداول اللي قبله، "اليوم" = تغيّر اليوم ده، "المدى 5 أيام" = البرنامج متوقع الإقفال بعد 5 أيام يبقى جواه بنسبة ~80%، "المتوقع" = نص المدى (↑ صعود / ↓ نزول) وده اتصدق في الاختبار حوالي 50% بس،
+    "بعدها" = اللي حصل فعلاً تاني يوم تداول، و✓ لو مشي مع المتوقع، ✗ لو عكسه.</div>`;
 }
 
 function viewMore() {

@@ -32,6 +32,9 @@ def test_scores_ranges_and_top10(tmp_path):
     top = [e for e in L["top10"]]
     assert [e["sym"] for e in top] == ["AAA", "BBB"] and top[0]["r5"] > 0 and top[0]["in5"] is False
     assert "r10" not in top[0]
+    # previous close, the day's move and the next day's move
+    assert top[0]["pc"] == 12.8 and top[0]["chg"] == round((12.9 / 12.8 - 1) * 100, 2)
+    assert top[0]["r1"] == round((13.0 / 12.9 - 1) * 100, 2) and top[1]["r1"] == 0.0
 
     import json
     a = json.loads((sd / "AAA.json").read_text())["days"]
