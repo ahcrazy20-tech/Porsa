@@ -137,6 +137,9 @@ input[inputmode="decimal"], input[type="date"], input.ltr { direction: ltr; text
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { white-space: nowrap; padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: right; }
 th { color: var(--muted); font-weight: 600; }
+tr.flog-main td { border-bottom: 0; padding-bottom: 2px; }
+td.flog-sub .fl-bit { white-space: nowrap; }
+td.flog-sub { white-space: normal; padding-top: 0; font-size: 12px; line-height: 1.7; }
 td.num, th.num { text-align: left; }
 .scroll { overflow-x: auto; }
 
