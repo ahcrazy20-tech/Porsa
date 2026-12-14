@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "generated_at": "2026-12-13T14:12:46+00:00",
+ "generated_at": "2026-12-14T04:42:37+00:00",
  "data_date": "2026-12-13",
  "strategy": {
   "id": "F5_mmf",
@@ -47,9 +47,7 @@
   "bought": [],
   "sold": [],
   "skipped": [],
-  "days_played": [
-   "2026-12-13"
-  ],
+  "days_played": [],
   "notes": []
  },
  "quotes": {
@@ -13634,9 +13632,7 @@
    "bought": [],
    "sold": [],
    "skipped": [],
-   "days_played": [
-    "2026-12-13"
-   ],
+   "days_played": [],
    "notes": []
   },
   "paper": {
