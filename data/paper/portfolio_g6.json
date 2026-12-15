@@ -3,9 +3,9 @@
  "strategy": "G6_mmf_close",
  "start_date": "2026-12-10",
  "start_equity": 100000.0,
- "last_date": "2026-12-13",
- "cash": 100139.72602739726,
- "equity": 100139.72602739726,
+ "last_date": "2026-12-14",
+ "cash": 100186.3664477388,
+ "equity": 100186.3664477388,
  "positions": [],
  "pending_buys": [],
  "closed": [],
@@ -21,11 +21,23 @@
    "equity": 100139.72602739726,
    "cash": 100139.72602739726,
    "invested": 0.0
+  },
+  {
+   "date": "2026-12-14",
+   "equity": 100186.3664477388,
+   "cash": 100186.3664477388,
+   "invested": 0.0
   }
  ],
  "log": [
   {
    "date": "2026-12-13",
+   "bought": [],
+   "sold": [],
+   "skipped": []
+  },
+  {
+   "date": "2026-12-14",
    "bought": [],
    "sold": [],
    "skipped": []
