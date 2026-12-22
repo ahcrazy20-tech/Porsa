@@ -3,19 +3,37 @@
  "strategy": "G6_mmf_close",
  "start_date": "2026-12-10",
  "start_equity": 100000.0,
- "last_date": "2026-12-21",
- "cash": 100513.39286838323,
- "equity": 100513.39286838323,
- "positions": [],
- "pending_buys": [
+ "last_date": "2026-12-22",
+ "cash": 80419.34393022636,
+ "equity": 100461.89485114027,
+ "positions": [
   {
    "symbol": "ARAB",
    "signal_date": "2026-12-21",
-   "close": 0.294,
-   "atr": 0.0122112311580533,
+   "entry_date": "2026-12-22",
+   "entry_open": 0.3,
+   "entry": 0.30089999999999995,
+   "shares": 66808.50306971303,
+   "alloc": 20102.678573676647,
+   "buy_cost": 38.184821432617966,
    "slip": 0.003,
-   "value_med": 82826791.00999999,
-   "priority": 0.3867924528301887,
+   "initial_stop": 0.27557753768389337,
+   "stop": 0.27557753768389337,
+   "highest_close": 0.3,
+   "days_held": 1,
+   "last_close": 0.3,
+   "exit_pending": null
+  }
+ ],
+ "pending_buys": [
+  {
+   "symbol": "ARAB",
+   "signal_date": "2026-12-22",
+   "close": 0.3,
+   "atr": 0.013267571789620925,
+   "slip": 0.003,
+   "value_med": 83440620.91499999,
+   "priority": 0.4423076923076923,
    "rank": 1
   }
  ],
@@ -68,6 +86,12 @@
    "equity": 100513.39286838323,
    "cash": 100513.39286838323,
    "invested": 0.0
+  },
+  {
+   "date": "2026-12-22",
+   "equity": 100461.89485114027,
+   "cash": 80419.34393022636,
+   "invested": 0.19950401045701976
   }
  ],
  "log": [
@@ -110,6 +134,14 @@
   {
    "date": "2026-12-21",
    "bought": [],
+   "sold": [],
+   "skipped": []
+  },
+  {
+   "date": "2026-12-22",
+   "bought": [
+    "ARAB"
+   ],
    "sold": [],
    "skipped": []
   }
