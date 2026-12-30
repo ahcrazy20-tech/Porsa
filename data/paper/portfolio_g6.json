@@ -3,9 +3,9 @@
  "strategy": "G6_mmf_close",
  "start_date": "2026-12-10",
  "start_equity": 100000.0,
- "last_date": "2026-12-29",
- "cash": 80681.8472141417,
- "equity": 100189.9301104979,
+ "last_date": "2026-12-30",
+ "cash": 80719.42506078938,
+ "equity": 100027.08244793644,
  "positions": [
   {
    "symbol": "ARAB",
@@ -20,8 +20,8 @@
    "initial_stop": 0.27557753768389337,
    "stop": 0.27557753768389337,
    "highest_close": 0.3,
-   "days_held": 6,
-   "last_close": 0.292,
+   "days_held": 7,
+   "last_close": 0.289,
    "exit_pending": null
   }
  ],
@@ -111,6 +111,12 @@
    "equity": 100189.9301104979,
    "cash": 80681.8472141417,
    "invested": 0.19471101411929367
+  },
+  {
+   "date": "2026-12-30",
+   "equity": 100027.08244793644,
+   "cash": 80719.42506078938,
+   "invested": 0.19302429816641506
   }
  ],
  "log": [
@@ -190,6 +196,12 @@
   },
   {
    "date": "2026-12-29",
+   "bought": [],
+   "sold": [],
+   "skipped": []
+  },
+  {
+   "date": "2026-12-30",
    "bought": [],
    "sold": [],
    "skipped": []
