@@ -3,9 +3,9 @@
  "strategy": "G6_mmf_close",
  "start_date": "2026-12-10",
  "start_equity": 100000.0,
- "last_date": "2026-12-30",
- "cash": 80719.42506078938,
- "equity": 100027.08244793644,
+ "last_date": "2026-12-31",
+ "cash": 80757.02040944782,
+ "equity": 99196.16725668863,
  "positions": [
   {
    "symbol": "ARAB",
@@ -20,12 +20,23 @@
    "initial_stop": 0.27557753768389337,
    "stop": 0.27557753768389337,
    "highest_close": 0.3,
-   "days_held": 7,
-   "last_close": 0.289,
+   "days_held": 8,
+   "last_close": 0.276,
    "exit_pending": null
   }
  ],
- "pending_buys": [],
+ "pending_buys": [
+  {
+   "symbol": "ETEL",
+   "signal_date": "2026-12-31",
+   "close": 149.11,
+   "atr": 3.566567385676726,
+   "slip": 0.003,
+   "value_med": 216492591.9,
+   "priority": 0.537216494845361,
+   "rank": 1
+  }
+ ],
  "closed": [],
  "equity_curve": [
   {
@@ -117,6 +128,12 @@
    "equity": 100027.08244793644,
    "cash": 80719.42506078938,
    "invested": 0.19302429816641506
+  },
+  {
+   "date": "2026-12-31",
+   "equity": 99196.16725668863,
+   "cash": 80757.02040944782,
+   "invested": 0.18588567842067988
   }
  ],
  "log": [
@@ -202,6 +219,12 @@
   },
   {
    "date": "2026-12-30",
+   "bought": [],
+   "sold": [],
+   "skipped": []
+  },
+  {
+   "date": "2026-12-31",
    "bought": [],
    "sold": [],
    "skipped": []
